@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import '../theme/nutriviet_liquid_glass.dart';
 
 enum NutriVietNoticeTone { success, error, warning, info }
 
@@ -110,20 +111,21 @@ class _NutriVietNoticeCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return NutriVietLiquidGlassSurface(
+      cornerRadius: 18,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: style.tintBg,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: style.borderColor, width: 1.15),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x180F172A),
-            blurRadius: 10,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
+      tintColor: style.tintBg.withValues(alpha: 0.84),
+      glazeColor: const Color(0x24DCDCDC),
+      fallbackColor: style.tintBg,
+      fallbackBorderColor: style.borderColor,
+      rimTone: NutriVietLiquidRimTone.light,
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x180F172A),
+          blurRadius: 10,
+          offset: Offset(0, 4),
+        ),
+      ],
       child: Row(
         children: [
           Container(

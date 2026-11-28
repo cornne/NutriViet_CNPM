@@ -6,6 +6,7 @@ import 'screens/home_screen.dart';
 import 'services/auth_service.dart';
 import 'services/perf_monitor.dart';
 import 'theme/nutriviet_glass.dart';
+import 'theme/nutriviet_liquid_glass.dart';
 import 'theme/nutriviet_route.dart';
 
 void main() async {
@@ -16,6 +17,7 @@ void main() async {
   imageCache.maximumSize = 800;
   imageCache.maximumSizeBytes = 192 << 20; // 192 MiB
   NutriVietPerfMonitor.start();
+  await NutriVietGlassConfig.initialize();
 
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(

@@ -109,6 +109,19 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.nutriviet/device_tier")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "getGlassCapabilities") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                result.success(
+                    mapOf(
+                        "apiLevel" to Build.VERSION.SDK_INT,
+                        "isLowRam" to isLowRamClass()
+                    )
+                )
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.nutriviet/image_opt")
             .setMethodCallHandler { call, result ->
                 if (call.method != "compressForOcr") {

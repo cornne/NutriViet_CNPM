@@ -12,6 +12,7 @@ import '../l10n/app_locale.dart';
 import '../services/local_guest_store.dart';
 import '../services/paddle_ocr_vl_service.dart';
 import '../services/profile_service.dart';
+import '../theme/nutriviet_liquid_glass.dart';
 import '../widgets/nutriviet_glass_modal.dart';
 import '../widgets/nutriviet_notice.dart';
 
@@ -924,17 +925,15 @@ class _PackagingScannerScreenState extends State<PackagingScannerScreen>
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-      child: Container(
+      child: NutriVietLiquidGlassSurface(
         height: 54,
+        cornerRadius: 28,
         padding: const EdgeInsets.symmetric(horizontal: 8),
-        decoration: BoxDecoration(
-          color: const Color(0xCC0F172A),
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.14),
-            width: 1.0,
-          ),
-        ),
+        rimTone: NutriVietLiquidRimTone.dark,
+        tintColor: const Color(0xA60F172A),
+        glazeColor: const Color(0x18FFFFFF),
+        fallbackColor: const Color(0xCC0F172A),
+        fallbackBorderColor: const Color(0x24FFFFFF),
         child: Stack(
           alignment: Alignment.center,
           children: [
@@ -1117,18 +1116,17 @@ class _PackagingScannerScreenState extends State<PackagingScannerScreen>
                     _buildTopBar(showFlash: true),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Container(
+                      child: NutriVietLiquidGlassSurface(
+                        cornerRadius: 18,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
                           vertical: 8,
                         ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xC80F172A),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: _brandEmerald.withValues(alpha: 0.35),
-                          ),
-                        ),
+                        rimTone: NutriVietLiquidRimTone.dark,
+                        tintColor: const Color(0xA30F172A),
+                        glazeColor: const Color(0x16FFFFFF),
+                        fallbackColor: const Color(0xC80F172A),
+                        fallbackBorderColor: const Color(0x5910B981),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -1232,18 +1230,17 @@ class _PackagingScannerScreenState extends State<PackagingScannerScreen>
                         },
                       ),
                       const SizedBox(height: 16),
-                      Container(
+                      NutriVietLiquidGlassSurface(
+                        cornerRadius: 48,
                         padding: const EdgeInsets.symmetric(
                           horizontal: 18,
                           vertical: 10,
                         ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xD80F172A),
-                          borderRadius: BorderRadius.circular(48),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.14),
-                          ),
-                        ),
+                        rimTone: NutriVietLiquidRimTone.dark,
+                        tintColor: const Color(0xB30F172A),
+                        glazeColor: const Color(0x18FFFFFF),
+                        fallbackColor: const Color(0xD80F172A),
+                        fallbackBorderColor: const Color(0x24FFFFFF),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [

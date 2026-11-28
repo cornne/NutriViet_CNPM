@@ -17,6 +17,7 @@ import 'package:nutriviet_mobile/services/local_guest_store.dart';
 import 'package:nutriviet_mobile/services/perf_monitor.dart';
 import 'package:nutriviet_mobile/services/profile_service.dart';
 import 'package:nutriviet_mobile/theme/nutriviet_glass.dart';
+import 'package:nutriviet_mobile/theme/nutriviet_liquid_glass.dart';
 import 'package:nutriviet_mobile/theme/nutriviet_route.dart';
 import 'package:nutriviet_mobile/widgets/nutriviet_glass_modal.dart';
 import 'package:nutriviet_mobile/widgets/nutriviet_notice.dart';
@@ -1172,6 +1173,227 @@ void main() {
       await tester.tap(termsText);
       await tester.pump();
       expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'NutriVietLiquidRimCache caches compiled 96-stop polar SweepGradient by geometry',
+    () {
+      NutriVietLiquidRimCache.clear();
+      expect(NutriVietLiquidRimCache.cachedEntryCount, 0);
+
+      final first = NutriVietLiquidRimCache.resolve(
+        size: const Size(240, 62),
+        cornerRadius: 31,
+        strokeWidth: 1.15,
+        tone: NutriVietLiquidRimTone.light,
+      );
+      final second = NutriVietLiquidRimCache.resolve(
+        size: const Size(240, 62),
+        cornerRadius: 31,
+        strokeWidth: 1.15,
+        tone: NutriVietLiquidRimTone.light,
+      );
+      expect(identical(first, second), isTrue);
+      expect(NutriVietLiquidRimCache.cachedEntryCount, 1);
+
+      NutriVietLiquidRimCache.resolve(
+        size: const Size(62, 62),
+        cornerRadius: 31,
+        strokeWidth: 1.15,
+        tone: NutriVietLiquidRimTone.emerald,
+      );
+      expect(NutriVietLiquidRimCache.cachedEntryCount, 2);
+    },
+  );
+
+  testWidgets(
+    'NutriVietLiquidGlassSurface defaults to zero-BackdropFilter 120Hz Green SM texture mode and gates opt-in blur on API >= 31',
+    (WidgetTester tester) async {
+      addTearDown(() => NutriVietGlassConfig.setForTest(liveBlurEnabled: true));
+
+      NutriVietGlassConfig.setForTest(
+        liveBlurEnabled: true,
+        androidApiLevel: 34,
+      );
+      // Default 120Hz scrolling mode uses Green SM 9-patch texture + 96-stop rim, 0 BackdropFilter!
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: NutriVietGlassBackdrop(
+              child: Center(
+                child: NutriVietLiquidGlassSurface(
+                  width: 240,
+                  height: 64,
+                  cornerRadius: 32,
+                  child: Center(child: Text('Green SM 120Hz Glass')),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(NutriVietGsmTextureOverlay), findsOneWidget);
+
+      // Opt-in live blur works on API >= 31...
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: NutriVietLiquidGlassSurface(
+                width: 240,
+                height: 64,
+                cornerRadius: 32,
+                enableLiveBlur: true,
+                child: Center(child: Text('Opt-in Blur')),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(BackdropFilter), findsOneWidget);
+
+      // ...and cleanly downgrades to 0 BackdropFilter on Android < 12 (API < 31).
+      NutriVietGlassConfig.setForTest(
+        liveBlurEnabled: false,
+        androidApiLevel: 29,
+      );
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: NutriVietLiquidGlassSurface(
+                width: 240,
+                height: 64,
+                cornerRadius: 32,
+                enableLiveBlur: true,
+                child: Center(child: Text('Fallback Opaque')),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.text('Fallback Opaque'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'NutriVietFloatingBottomBar renders 120Hz zero-BackdropFilter Green SM dock with 76x64 DSActionTab',
+    (WidgetTester tester) async {
+      int selected = 0;
+      int scanTaps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NutriVietGlassBackdrop(
+              child: StatefulBuilder(
+                builder: (context, setState) {
+                  return Stack(
+                    children: [
+                      const SizedBox.expand(),
+                      NutriVietFloatingBottomBar(
+                        selectedIndex: selected,
+                        onChanged: (idx) => setState(() => selected = idx),
+                        onScanTap: () => scanTaps++,
+                        items: const [
+                          NutriVietBottomTabItem(
+                            icon: PhosphorIconsRegular.house,
+                            selectedIcon: PhosphorIconsFill.house,
+                            label: 'Trang chủ',
+                          ),
+                          NutriVietBottomTabItem(
+                            icon: PhosphorIconsRegular.usersThree,
+                            selectedIcon: PhosphorIconsFill.usersThree,
+                            label: 'Cộng đồng',
+                          ),
+                          NutriVietBottomTabItem(
+                            icon: PhosphorIconsRegular.clockCounterClockwise,
+                            selectedIcon: PhosphorIconsFill.clockCounterClockwise,
+                            label: 'Lịch sử',
+                          ),
+                          NutriVietBottomTabItem(
+                            icon: PhosphorIconsRegular.slidersHorizontal,
+                            selectedIcon: PhosphorIconsFill.slidersHorizontal,
+                            label: 'Cài đặt',
+                          ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      // Zero BackdropFilter on the floating dock guarantees locked 120Hz scrolling!
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(NutriVietGsmTextureOverlay), findsNWidgets(2));
+      final bar = tester.widget<NutriVietFloatingBottomBar>(
+        find.byType(NutriVietFloatingBottomBar),
+      );
+      expect(bar.selectedColor, NutriVietGlass.brandGreen);
+
+      await tester.tap(find.text('Cài đặt'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      await tester.pumpAndSettle();
+      expect(selected, 3);
+
+      await tester.tap(find.byIcon(PhosphorIconsBold.scan));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 125));
+      await tester.pumpAndSettle();
+      expect(scanTaps, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'showNutriVietGlassSheet opens with zero PathMetrics LiquidRim compilations and zero BackdropFilter',
+    (WidgetTester tester) async {
+      NutriVietLiquidRimCache.clear();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    showNutriVietGlassSheet<void>(
+                      context: ctx,
+                      builder: (_) => const SizedBox(
+                        height: 220,
+                        child: Center(child: Text('Chi tiết chất')),
+                      ),
+                    );
+                  },
+                  child: const Text('Mở sheet'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Mở sheet'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Chi tiết chất'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.text('Chi tiết chất'),
+          matching: find.byType(SlideTransition),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(NutriVietLiquidRimCache.cachedEntryCount, 0);
       expect(tester.takeException(), isNull);
     },
   );

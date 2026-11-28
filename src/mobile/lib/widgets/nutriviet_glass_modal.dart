@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
+import '../theme/nutriviet_liquid_glass.dart';
 import 'nutriviet_ui.dart';
 
 /// Anchor placement matching `LiquidGlassSheetAnchor` without heavy backdrop readbacks.
@@ -15,8 +16,12 @@ enum NutriVietGlassButtonVariant {
   danger,
 }
 
-/// Presents a translucent Liquid Glass bottom sheet engineered for 120Hz Impeller
-/// without multi-tap shader backdrop readbacks or heavyweight overlay meshes.
+/// Presents a crisp frosted bottom sheet engineered for locked 120 Hz Impeller.
+///
+/// Uses a custom [_NutriVietFastSheetRoute] driven purely by GPU compositor
+/// [SlideTransition] (`TransformLayer`) over a [RepaintBoundary]-cached sheet,
+/// avoiding Material `showModalBottomSheet`'s per-frame `CustomSingleChildLayout`
+/// relayouts and semantics-clip rebuilds that stall sheet open animations.
 Future<T?> showNutriVietGlassSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -32,36 +37,195 @@ Future<T?> showNutriVietGlassSheet<T>({
   bool useSafeArea = false,
   bool useRootNavigator = false,
 }) {
-  return showModalBottomSheet<T>(
-    context: context,
-    backgroundColor: Colors.transparent,
-    elevation: 0,
-    barrierColor: barrierColor,
-    isScrollControlled: isScrollControlled,
-    isDismissible: isDismissible,
-    enableDrag: enableDrag,
-    useSafeArea: useSafeArea,
-    useRootNavigator: useRootNavigator,
-    sheetAnimationStyle: const AnimationStyle(
-      duration: Duration(milliseconds: 220),
-      reverseDuration: Duration(milliseconds: 180),
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    ),
-    builder: (ctx) {
-      final Widget sheet = RepaintBoundary(
-        child: _NutriVietGlassSheetSurface(
-          anchor: anchor,
-          grabber: grabber,
-          padding: padding,
-          margin: margin,
-          child: builder(ctx),
-        ),
-      );
-      if (!avoidKeyboard) return sheet;
-      return _SheetKeyboardLift(child: sheet);
-    },
+  final NavigatorState navigator =
+      Navigator.of(context, rootNavigator: useRootNavigator);
+  final CapturedThemes capturedThemes = InheritedTheme.capture(
+    from: context,
+    to: navigator.context,
   );
+  return navigator.push<T>(
+    _NutriVietFastSheetRoute<T>(
+      builder: builder,
+      capturedThemes: capturedThemes,
+      anchor: anchor,
+      grabber: grabber,
+      padding: padding,
+      margin: margin,
+      isScrollControlled: isScrollControlled,
+      avoidKeyboard: avoidKeyboard,
+      barrierColor: barrierColor,
+      isDismissible: isDismissible,
+      enableDrag: enableDrag,
+      useSafeArea: useSafeArea,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    ),
+  );
+}
+
+class _NutriVietFastSheetRoute<T> extends PopupRoute<T> {
+  final WidgetBuilder builder;
+  final CapturedThemes capturedThemes;
+  final NutriVietGlassSheetAnchor anchor;
+  final bool grabber;
+  final EdgeInsetsGeometry padding;
+  final EdgeInsets? margin;
+  final bool isScrollControlled;
+  final bool avoidKeyboard;
+  final Color _barrierColor;
+  final bool isDismissible;
+  final bool enableDrag;
+  final bool useSafeArea;
+  final String? _barrierLabel;
+
+  final GlobalKey _sheetKey = GlobalKey();
+  bool _isDragging = false;
+  CurvedAnimation? _curved;
+
+  @override
+  void dispose() {
+    _curved?.dispose();
+    _curved = null;
+    super.dispose();
+  }
+
+  _NutriVietFastSheetRoute({
+    required this.builder,
+    required this.capturedThemes,
+    required this.anchor,
+    required this.grabber,
+    required this.padding,
+    required this.margin,
+    required this.isScrollControlled,
+    required this.avoidKeyboard,
+    required Color barrierColor,
+    required this.isDismissible,
+    required this.enableDrag,
+    required this.useSafeArea,
+    required String? barrierLabel,
+  })  : _barrierColor = barrierColor,
+        _barrierLabel = barrierLabel;
+
+  @override
+  Color? get barrierColor => _barrierColor;
+
+  @override
+  bool get barrierDismissible => isDismissible;
+
+  @override
+  String? get barrierLabel => _barrierLabel;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 195);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
+
+  double _measuredSheetHeight(BuildContext context) {
+    final RenderBox? box =
+        _sheetKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box != null && box.hasSize && box.size.height > 40.0) {
+      return box.size.height;
+    }
+    return MediaQuery.sizeOf(context).height * 0.45;
+  }
+
+  void _onDragStart(DragStartDetails _) {
+    _isDragging = true;
+  }
+
+  void _onDragUpdate(BuildContext context, DragUpdateDetails details) {
+    final AnimationController? ctrl = controller;
+    if (ctrl == null) return;
+    final double h = _measuredSheetHeight(context);
+    final double next = (ctrl.value - (details.primaryDelta ?? 0.0) / h)
+        .clamp(0.0, 1.0);
+    ctrl.value = next;
+  }
+
+  void _onDragEnd(BuildContext context, DragEndDetails details) {
+    _isDragging = false;
+    final AnimationController? ctrl = controller;
+    if (ctrl == null) return;
+    final double velocity = details.primaryVelocity ?? 0.0;
+    if (velocity > 520.0 || ctrl.value < 0.72) {
+      if (isCurrent) {
+        navigator?.pop();
+      }
+    } else {
+      ctrl.fling(velocity: 2.0);
+    }
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final double maxHeight = MediaQuery.sizeOf(context).height *
+        (isScrollControlled ? 0.92 : 0.62);
+
+    Widget surface = RepaintBoundary(
+      key: _sheetKey,
+      child: _NutriVietGlassSheetSurface(
+        anchor: anchor,
+        grabber: grabber,
+        padding: padding,
+        margin: margin,
+        child: builder(context),
+      ),
+    );
+
+    if (enableDrag) {
+      surface = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onVerticalDragStart: _onDragStart,
+        onVerticalDragUpdate: (d) => _onDragUpdate(context, d),
+        onVerticalDragEnd: (d) => _onDragEnd(context, d),
+        child: surface,
+      );
+    }
+
+    Widget sheet = Align(
+      alignment: Alignment.bottomCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: surface,
+      ),
+    );
+
+    if (useSafeArea) {
+      sheet = SafeArea(child: sheet);
+    }
+    if (avoidKeyboard) {
+      sheet = _SheetKeyboardLift(child: sheet);
+    }
+    return capturedThemes.wrap(sheet);
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    // Pure GPU TransformLayer slide: 0 Dart rebuilds & 0 relayouts per frame!
+    final Animation<double> progress = _isDragging
+        ? animation
+        : (_curved ??= CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutQuart,
+            reverseCurve: Curves.easeInCubic,
+          ));
+    return SlideTransition(
+      position: Tween<Offset>(
+        begin: const Offset(0.0, 1.0),
+        end: Offset.zero,
+      ).animate(progress),
+      child: child,
+    );
+  }
 }
 
 class _SheetKeyboardLift extends StatelessWidget {
@@ -109,23 +273,36 @@ class _NutriVietGlassSheetSurface extends StatelessWidget {
               )
             : EdgeInsets.zero);
 
+    // Zero-jank opaque frosted sheet surface: avoids per-height PathMetrics
+    // recomputation, 1.5MP alpha-blending overdraw, and animated BoxShadow blur
+    // so FoodOn detail / Language / Family sheets open instantaneously at 120Hz.
     return Padding(
       padding: resolvedMargin,
-      child: Container(
+      child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: radius,
-          color: const Color(0xFFFAFDFB),
-          border: Border.all(
-            color: const Color(0xFFDDE7E1),
-            width: 1.1,
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFFFFFFFF),
+              Color(0xFFFAFCFB),
+              Color(0xFFF6FAF8),
+            ],
+            stops: [0.0, 0.14, 1.0],
           ),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x140F172A),
-              blurRadius: 8,
-              offset: Offset(0, -2),
-            ),
-          ],
+          border: Border(
+            top: const BorderSide(color: Color(0xFFD9E6DF), width: 1.1),
+            left: isFloating
+                ? const BorderSide(color: Color(0xFFD9E6DF), width: 1.0)
+                : BorderSide.none,
+            right: isFloating
+                ? const BorderSide(color: Color(0xFFD9E6DF), width: 1.0)
+                : BorderSide.none,
+            bottom: isFloating
+                ? const BorderSide(color: Color(0xFFD9E6DF), width: 1.0)
+                : BorderSide.none,
+          ),
         ),
         child: Material(
           type: MaterialType.transparency,
@@ -173,7 +350,7 @@ Future<T?> showNutriVietGlassDialog<T>({
   String? barrierLabel,
   bool useSafeArea = true,
   bool useRootNavigator = true,
-  Duration transitionDuration = const Duration(milliseconds: 200),
+  Duration transitionDuration = const Duration(milliseconds: 160),
 }) {
   final CapturedThemes themes = InheritedTheme.capture(
     from: context,
@@ -300,19 +477,24 @@ class NutriVietGlassDialog extends StatelessWidget {
 
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: width),
-      child: Container(
+      child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: radius,
-          color: const Color(0xFFFAFDFB),
-          border: Border.all(
-            color: const Color(0xFFDDE7E1),
-            width: 1.15,
+          gradient: const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color(0xFFFFFFFF),
+              Color(0xFFFAFCFB),
+            ],
+            stops: [0.0, 0.22],
           ),
+          border: Border.all(color: const Color(0xFFD9E6DF), width: 1.1),
           boxShadow: const [
             BoxShadow(
               color: Color(0x180F172A),
-              blurRadius: 10,
-              offset: Offset(0, 4),
+              blurRadius: 8,
+              offset: Offset(0, 3),
             ),
           ],
         ),
@@ -402,37 +584,43 @@ class NutriVietGlassPillButton extends StatelessWidget {
     Widget button = AnimatedOpacity(
       duration: const Duration(milliseconds: 120),
       opacity: disabled ? 0.62 : 1.0,
-      child: Container(
-        width: width,
-        height: height,
-        decoration: BoxDecoration(
-          borderRadius: radius,
-          color: fillColor,
-          border: Border.all(color: borderColor, width: 1.05),
-        ),
-        child: Center(
-          child: Padding(
-            padding: padding,
-            child: isLoading
-                ? SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.2,
-                      color: textColor,
+      child: NutriVietGsmTextureOverlay(
+        texture: NutriVietGsmTexture.solid,
+        borderRadius: radius,
+        opacity: variant == NutriVietGlassButtonVariant.neutral ? 0.0 : 0.85,
+        useCenterSlice: false,
+        child: Container(
+          width: width,
+          height: height,
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            color: fillColor,
+            border: Border.all(color: borderColor, width: 0.9),
+          ),
+          child: Center(
+            child: Padding(
+              padding: padding,
+              child: isLoading
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.2,
+                        color: textColor,
+                      ),
+                    )
+                  : Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.1,
+                      ),
                     ),
-                  )
-                : Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: textColor,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.1,
-                    ),
-                  ),
+            ),
           ),
         ),
       ),

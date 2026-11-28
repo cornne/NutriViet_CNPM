@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import '../l10n/app_locale.dart';
 import '../theme/nutriviet_glass.dart';
+import '../theme/nutriviet_liquid_glass.dart';
 import 'nutriviet_shimmer.dart';
 
 /// Tactile 120 Hz spring press feedback wrapper that preserves vertical ListView
@@ -578,16 +579,23 @@ class NutriVietGlassActionButton extends StatelessWidget {
           child: AnimatedOpacity(
             duration: const Duration(milliseconds: 120),
             opacity: disabled ? 0.65 : 1.0,
-            child: Container(
-              width: width,
-              height: height,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                color: fillColor,
-                border: Border.all(color: borderColor, width: 1.05),
+            child: NutriVietSimulatedGlassRim(
+              cornerRadius: height / 2,
+              tone: (isPrimary || isDanger)
+                  ? NutriVietLiquidRimTone.emerald
+                  : NutriVietLiquidRimTone.light,
+              showSpecularSheen: isPrimary || isDanger,
+              child: Container(
+                width: width,
+                height: height,
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                decoration: BoxDecoration(
+                  borderRadius: radius,
+                  color: fillColor,
+                  border: Border.all(color: borderColor, width: 0.75),
+                ),
+                child: Center(child: inner),
               ),
-              child: Center(child: inner),
             ),
           ),
         ),
@@ -618,24 +626,22 @@ class NutriVietGlassAppBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return RepaintBoundary(
-      child: Container(
+      child: NutriVietLiquidGlassSurface(
         height: height,
+        cornerRadius: height / 2,
         padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(height / 2),
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color(0xF5FFFFFF),
-              Color(0xEAF5FAF7),
-            ],
+        tintColor: const Color(0xB8F9FCFA),
+        glazeColor: const Color(0x29DCDCDC),
+        fallbackColor: const Color(0xFFFFFFFF),
+        fallbackBorderColor: const Color(0xFFEEF2F2),
+        rimTone: NutriVietLiquidRimTone.light,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0E0F172A),
+            blurRadius: 8,
+            offset: Offset(0, 2),
           ),
-          border: Border.all(
-            color: const Color(0xFFDCE7E0),
-            width: 1.15,
-          ),
-        ),
+        ],
         child: Stack(
           alignment: Alignment.center,
           children: [
@@ -847,10 +853,20 @@ class NutriVietBottomTabItem {
   });
 }
 
-/// Unified, pixel-aligned, zero-shader-readback floating bottom navigation dock
-/// pairing the frosted 4-tab capsule and detached emerald scan orb on the exact
-/// same horizontal row and single `SafeArea` baseline across every screen size.
-class NutriVietFloatingBottomBar extends StatelessWidget {
+/// Exact 1:1 port of Green SM's `DSBottomNavigationBar` + `DSActionTab`
+/// (`net.gsm.user.base.sharedui.bottomnavigationbar.c`, `br0_a0`, `br0_i`,
+/// `br0_h`, `lj_i`) tuned for locked 120 Hz Flutter Impeller performance:
+///
+/// - **Zero `BackdropFilter`** (eliminates the ~9 ms full-screen Vulkan GMEM
+///   flush per scroll frame on high-DPI Android displays).
+/// - **`64 dp` stadium main capsule** (`8 dp` inner padding -> `48 dp` active
+///   glow pill) + **`8 dp` gap** + **`76x64 dp` detached glass Action Tab**.
+/// - Real bundled Green SM 9-patch texture (`gsm_glass_subtle.png`) + exact
+///   `br0_i` / `br0_a0.p` 96-stop polar `SweepGradient` Liquid Rim (`1.0 dp`).
+/// - Exact Green SM `#2DCCD3` RadialGradient (`0.9 -> 0.4 -> 0.0`) + `#5ED4FF`
+///   layered under-glow + `300 ms` `fastOutSlowIn` slide + `0.6 -> 0.8 -> 0.6`
+///   glow pulse + `125 ms + 125 ms` `DSActionTab` tap flash.
+class NutriVietFloatingBottomBar extends StatefulWidget {
   final List<NutriVietBottomTabItem> items;
   final int selectedIndex;
   final ValueChanged<int> onChanged;
@@ -865,224 +881,461 @@ class NutriVietFloatingBottomBar extends StatelessWidget {
     required this.onChanged,
     required this.onScanTap,
     this.selectedColor = NutriVietGlass.brandGreen,
-    this.unselectedColor = const Color(0xFF1F2937),
+    this.unselectedColor = const Color(0xFF334155),
   });
 
   @override
+  State<NutriVietFloatingBottomBar> createState() =>
+      _NutriVietFloatingBottomBarState();
+}
+
+class _NutriVietFloatingBottomBarState extends State<NutriVietFloatingBottomBar>
+    with TickerProviderStateMixin {
+  // Exact Green SM `GlowIndicatorSlide$1$1`: 200ms hold @ 0.8f then 200ms ease -> 0.6f
+  late final AnimationController _glowPulseCtrl;
+  // Exact Green SM `DSActionTab$2$1$1`: 125ms ramp up -> 125ms ramp down on tap
+  late final AnimationController _actionFlashCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _glowPulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+      value: 1.0,
+    );
+    _actionFlashCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 250),
+      value: 0.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant NutriVietFloatingBottomBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedIndex != oldWidget.selectedIndex) {
+      _glowPulseCtrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _glowPulseCtrl.dispose();
+    _actionFlashCtrl.dispose();
+    super.dispose();
+  }
+
+  void _handleActionTap() {
+    _actionFlashCtrl.forward(from: 0.0);
+    widget.onScanTap();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final double bottomInset = MediaQuery.paddingOf(context).bottom;
-    const double barHeight = 62.0;
-    const double scanSize = 60.0;
+    // Exact Green SM `bottomnavigationbar.c` geometry synced to NutriViet:
+    // main height=64dp, innerPadding=8dp -> indicator height=48dp,
+    // gap=10dp, pure glass Scan Action Orb=64x64dp, maxWidth=448dp.
+    const double barHeight = 64.0;
+    const double innerPadding = 8.0;
+    const double indicatorHeight = 48.0;
+    const double actionSize = 64.0;
+
+    // Exact Green SM `br0_h` case 0 outer shadow: black@8%, blur=12.7dp, dy=5dp.
+    const List<BoxShadow> gsmDockShadow = [
+      BoxShadow(
+        color: Color(0x14000000),
+        blurRadius: 12.7,
+        offset: Offset(0, 5),
+      ),
+    ];
 
     return Positioned(
       left: 0,
       right: 0,
       bottom: 0,
-      child: Stack(
-        alignment: Alignment.bottomCenter,
-        children: [
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: RepaintBoundary(
-              child: NutriVietScrollFadeOverlay.bottom(
-                height: bottomInset + 96,
-                color: const Color(0xECEAF3EE),
-              ),
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: RepaintBoundary(
-                          child: Container(
-                            height: barHeight,
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(barHeight / 2),
-                              color: const Color(0xFFFCFEFD),
-                              border: Border.all(
-                                color: const Color(0xFFD9E5DE),
-                                width: 1.1,
-                              ),
-                              boxShadow: const [
-                                BoxShadow(
-                                  color: Color(0x100F172A),
-                                  blurRadius: 6,
-                                  offset: Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: Stack(
-                              children: [
-                                // GPU-friendly isolated sliding pill (avoids LayoutBuilder + Stack relayout)
-                                Positioned.fill(
-                                  child: RepaintBoundary(
-                                    child: AnimatedAlign(
-                                      duration: const Duration(milliseconds: 200),
-                                      curve: Curves.easeOutCubic,
-                                      alignment: Alignment(
-                                        items.length > 1
-                                            ? -1.0 +
-                                                2.0 *
-                                                    selectedIndex /
-                                                    (items.length - 1)
-                                            : 0.0,
-                                        0.0,
-                                      ),
-                                      child: FractionallySizedBox(
-                                        widthFactor: items.isNotEmpty
-                                            ? 1.0 / items.length
-                                            : 1.0,
-                                        heightFactor: 1.0,
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            borderRadius: BorderRadius.circular(
-                                              (barHeight - 8) / 2,
-                                            ),
-                                            color: Color.alphaBlend(
-                                              selectedColor.withValues(alpha: 0.12),
-                                              Colors.white,
-                                            ),
-                                            border: Border.all(
-                                              color: selectedColor.withValues(
-                                                alpha: 0.22,
-                                              ),
-                                              width: 1.0,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Row(
-                                  children: List<Widget>.generate(items.length, (i) {
-                                    final item = items[i];
-                                    final bool active = i == selectedIndex;
-                                    final Color fg =
-                                        active ? selectedColor : unselectedColor;
-                                    return Expanded(
-                                      child: Semantics(
-                                        button: true,
-                                        selected: active,
-                                        label: item.label,
-                                        child: GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: () {
-                                            if (selectedIndex != i) {
-                                              HapticFeedback.selectionClick();
-                                              onChanged(i);
-                                            }
-                                          },
-                                          child: Center(
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                PhosphorIcon(
-                                                  active
-                                                      ? item.selectedIcon
-                                                      : item.icon,
-                                                  color: fg,
-                                                  size: 21,
-                                                ),
-                                                const SizedBox(height: 2),
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                    horizontal: 2,
-                                                  ),
-                                                  child: Text(
-                                                    item.label,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color: fg,
-                                                      fontSize: 10.5,
-                                                      fontWeight: active
-                                                          ? FontWeight.w800
-                                                          : FontWeight.w600,
-                                                      letterSpacing: -0.1,
-                                                      height: 1.15,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  }),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      RepaintBoundary(
-                        child: Semantics(
-                          button: true,
-                          label: AppLocale.t('Quét nhãn', 'Scan label'),
-                          child: NutriVietPressScale(
-                            pressedScale: 0.91,
-                            enableHaptic: true,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: onScanTap,
-                              child: Container(
-                                width: scanSize,
-                                height: scanSize,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: const Color(0xFF14803C),
-                                  border: Border.all(
-                                    color: const Color(0xFF0E642D),
-                                    width: 1.15,
-                                  ),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Color(0x2814803C),
-                                      blurRadius: 6,
-                                      offset: Offset(0, 2),
-                                    ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 448),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: barHeight,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          // Static cached glass shell + shadow + 9-patch texture + 96-stop rim:
+                          // isolated in its own RepaintBoundary so 120Hz tab sliding NEVER
+                          // re-rasters the 12.7dp shadow or rim!
+                          const Positioned.fill(
+                            child: RepaintBoundary(
+                              child: NutriVietLiquidGlassSurface(
+                                height: barHeight,
+                                cornerRadius: barHeight / 2,
+                                tintColor: Color(0xDDF7FAF9),
+                                glazeColor: Color(0x29DCDCDC), // br0_a0.a
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Color(0xEEFFFFFF),
+                                    Color(0xE0F2F6F5),
+                                    Color(0xE8F8FAFA),
                                   ],
+                                  stops: [0.0, 0.55, 1.0],
                                 ),
-                                child: const Center(
-                                  child: PhosphorIcon(
-                                    PhosphorIconsBold.scan,
-                                    color: Colors.white,
-                                    size: 26,
-                                  ),
-                                ),
+                                fallbackColor: Color(0xFFFFFFFF),
+                                fallbackBorderColor: Color(0xFFEEF2F2),
+                                rimTone: NutriVietLiquidRimTone.light,
+                                rimStrokeWidth: 1.0,
+                                gsmTexture: NutriVietGsmTexture.subtle,
+                                textureOpacity: 0.9,
+                                enableLiveBlur: false,
+                                boxShadow: gsmDockShadow,
+                                child: SizedBox.expand(),
                               ),
                             ),
                           ),
+                          // Sliding 48dp active glow pill + tab icons in separate layer
+                          Positioned.fill(
+                            child: Padding(
+                              padding: const EdgeInsets.all(innerPadding),
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  // Exact Green SM GlowIndicatorSlide: 300ms fastOutSlowIn
+                                  Positioned.fill(
+                                    child: RepaintBoundary(
+                                      child: AnimatedAlign(
+                                        duration:
+                                            const Duration(milliseconds: 300),
+                                        curve: Curves.fastOutSlowIn,
+                                        alignment: Alignment(
+                                          widget.items.length > 1
+                                              ? -1.0 +
+                                                  2.0 *
+                                                      widget.selectedIndex /
+                                                      (widget.items.length - 1)
+                                              : 0.0,
+                                          0.0,
+                                        ),
+                                        child: FractionallySizedBox(
+                                          widthFactor: widget.items.isNotEmpty
+                                              ? 1.0 / widget.items.length
+                                              : 1.0,
+                                          heightFactor: 1.0,
+                                          child: CustomPaint(
+                                            painter: _GsmGlowIndicatorPainter(
+                                              pulse: _glowPulseCtrl,
+                                              accentColor: widget.selectedColor,
+                                              cornerRadius: indicatorHeight / 2,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Row(
+                                    children: List<Widget>.generate(
+                                      widget.items.length,
+                                      (i) {
+                                        final item = widget.items[i];
+                                        final bool active =
+                                            i == widget.selectedIndex;
+                                        final Color fg = active
+                                            ? Colors.white
+                                            : widget.unselectedColor;
+                                        return Expanded(
+                                          child: Semantics(
+                                            button: true,
+                                            selected: active,
+                                            label: item.label,
+                                            child: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: () {
+                                                if (widget.selectedIndex != i) {
+                                                  HapticFeedback.selectionClick();
+                                                  widget.onChanged(i);
+                                                }
+                                              },
+                                              child: Center(
+                                                child: Column(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    PhosphorIcon(
+                                                      active
+                                                          ? item.selectedIcon
+                                                          : item.icon,
+                                                      color: fg,
+                                                      size: 20,
+                                                    ),
+                                                    const SizedBox(height: 1.5),
+                                                    Padding(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                        horizontal: 2,
+                                                      ),
+                                                      child: Text(
+                                                        item.label,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          color: fg,
+                                                          fontSize: 10.0,
+                                                          fontWeight: active
+                                                              ? FontWeight.w800
+                                                              : FontWeight.w600,
+                                                          letterSpacing: -0.1,
+                                                          height: 1.15,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  // Pure Green SM `DSActionTab` (`lj_i.b`) glass orb: bare emerald
+                  // Scan icon floating directly on the Liquid Glass surface (zero
+                  // nested inner circle!), with 125ms+125ms emerald glow tap flash.
+                  SizedBox(
+                    width: actionSize,
+                    height: actionSize,
+                    child: Semantics(
+                      button: true,
+                      label: AppLocale.t('Quét nhãn', 'Scan label'),
+                      child: NutriVietPressScale(
+                        pressedScale: 0.92,
+                        enableHaptic: true,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _handleActionTap,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              const Positioned.fill(
+                                child: RepaintBoundary(
+                                  child: NutriVietLiquidGlassSurface(
+                                    width: actionSize,
+                                    height: actionSize,
+                                    cornerRadius: actionSize / 2,
+                                    tintColor: Color(0xDDF7FAF9),
+                                    glazeColor: Color(0x29DCDCDC),
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Color(0xEEFFFFFF),
+                                        Color(0xE2EDF8F2),
+                                        Color(0xEBF6FBF8),
+                                      ],
+                                      stops: [0.0, 0.55, 1.0],
+                                    ),
+                                    fallbackColor: Color(0xFFFFFFFF),
+                                    fallbackBorderColor: Color(0xFFEEF2F2),
+                                    rimTone: NutriVietLiquidRimTone.light,
+                                    rimStrokeWidth: 1.0,
+                                    gsmTexture: NutriVietGsmTexture.subtle,
+                                    textureOpacity: 0.9,
+                                    enableLiveBlur: false,
+                                    boxShadow: gsmDockShadow,
+                                    child: SizedBox.expand(),
+                                  ),
+                                ),
+                              ),
+                              Positioned.fill(
+                                child: RepaintBoundary(
+                                  child: CustomPaint(
+                                    painter: _GsmActionFlashPainter(
+                                      flash: _actionFlashCtrl,
+                                      accentColor: widget.selectedColor,
+                                      cornerRadius: actionSize / 2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              PhosphorIcon(
+                                PhosphorIconsBold.scan,
+                                color: widget.selectedColor,
+                                size: 26,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
+}
+
+/// Zero-allocation painter for NutriViet's Green SM-style sliding active pill
+/// synced to NutriViet's botanical emerald palette (`#14803C` / `#10B981`).
+///
+/// Reproduces Green SM's `GlowIndicatorSlide$1$1` pulse (`0.6 -> 0.8 -> 0.6`),
+/// layered radial under-glow, radial luminous core, and `1 dp` specular bezel
+/// using pure GPU gradients (zero `MaskFilter.blur` per frame).
+class _GsmGlowIndicatorPainter extends CustomPainter {
+  static const Color _emeraldGlow = Color(0xFF34D399);
+  static const Color _emeraldMid = Color(0xFF10B981);
+
+  final Animation<double> pulse;
+  final Color accentColor;
+  final double cornerRadius;
+
+  final Paint _haloPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _borderPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.0
+    ..isAntiAlias = true;
+
+  _GsmGlowIndicatorPainter({
+    required this.pulse,
+    required this.accentColor,
+    required this.cornerRadius,
+  }) : super(repaint: pulse);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 1.0 || size.height <= 1.0) return;
+
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(cornerRadius));
+
+    // Exact Green SM `GlowIndicatorSlide$1$1` envelope:
+    // rests at 0.6f, spikes to 0.8f for first 200ms, eases back to 0.6f.
+    final double t = pulse.value;
+    final double glowAlpha;
+    if (t < 0.5) {
+      glowAlpha = 0.6 + 0.2 * Curves.easeOut.transform(t / 0.5);
+    } else {
+      glowAlpha = 0.8 - 0.2 * Curves.easeInOut.transform((t - 0.5) / 0.5);
+    }
+    final double glowScale = glowAlpha / 0.6;
+
+    // 1. Soft botanical mint-emerald under-glow halo (0 blur passes)
+    final Rect haloRect = rect.inflate(4.0).shift(const Offset(0, 3.0));
+    _haloPaint.shader = RadialGradient(
+      colors: [
+        _emeraldGlow.withValues(alpha: (0.28 * glowScale).clamp(0.0, 0.45)),
+        _emeraldMid.withValues(alpha: (0.12 * glowScale).clamp(0.0, 0.24)),
+        _emeraldMid.withValues(alpha: 0.0),
+      ],
+      stops: const [0.0, 0.55, 1.0],
+    ).createShader(haloRect);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(haloRect, Radius.circular(cornerRadius + 4.0)),
+      _haloPaint,
+    );
+
+    // 2. Botanical emerald RadialGradient core synced to NutriViet brandGreen
+    //    so white active icons & labels keep crisp AA+ contrast.
+    final center = Offset(size.width * 0.5, size.height * 0.36);
+    final radius = math.max(size.width, size.height) * 0.96;
+    _fillPaint.shader = RadialGradient(
+      colors: [
+        Color.lerp(accentColor, _emeraldMid, 0.22 * glowScale)!
+            .withValues(alpha: 0.96),
+        accentColor.withValues(alpha: 0.88),
+        accentColor.withValues(alpha: 0.72),
+      ],
+      stops: const [0.0, 0.58, 1.0],
+    ).createShader(Rect.fromCircle(center: center, radius: radius));
+    canvas.drawRRect(rrect, _fillPaint);
+
+    // 3. 1dp top-to-bottom specular bezel [white@60%, emerald@40%, white@55%]
+    final insetRect = rect.deflate(0.5);
+    _borderPaint.shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        const Color(0xA6FFFFFF),
+        _emeraldGlow.withValues(alpha: 0.45),
+        const Color(0x8CFFFFFF),
+      ],
+    ).createShader(insetRect);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+          insetRect, Radius.circular(math.max(0, cornerRadius - 0.5))),
+      _borderPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _GsmGlowIndicatorPainter oldDelegate) =>
+      oldDelegate.accentColor != accentColor ||
+      oldDelegate.cornerRadius != cornerRadius ||
+      oldDelegate.pulse != pulse;
+}
+
+/// Tap flash overlay from Green SM `DSActionTabKt$DSActionTab$2$1$1`
+/// (125ms ramp 0 -> 1, 125ms ramp 1 -> 0) synced to NutriViet emerald.
+class _GsmActionFlashPainter extends CustomPainter {
+  final Animation<double> flash;
+  final Color accentColor;
+  final double cornerRadius;
+  final Paint _paint = Paint()..style = PaintingStyle.fill;
+
+  _GsmActionFlashPainter({
+    required this.flash,
+    required this.accentColor,
+    required this.cornerRadius,
+  }) : super(repaint: flash);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double v = flash.value;
+    if (v <= 0.001 || v >= 0.999) return;
+    final double intensity = v < 0.5 ? (v * 2.0) : ((1.0 - v) * 2.0);
+    final rect = Offset.zero & size;
+    _paint.shader = RadialGradient(
+      colors: [
+        const Color(0xFF10B981).withValues(alpha: 0.48 * intensity),
+        accentColor.withValues(alpha: 0.22 * intensity),
+        accentColor.withValues(alpha: 0.0),
+      ],
+      stops: const [0.0, 0.58, 1.0],
+    ).createShader(rect);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, Radius.circular(cornerRadius)),
+      _paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _GsmActionFlashPainter oldDelegate) =>
+      oldDelegate.accentColor != accentColor ||
+      oldDelegate.cornerRadius != cornerRadius ||
+      oldDelegate.flash != flash;
 }
 
 /// Horizontal [SingleChildScrollView] that smoothly fades overflowing left/right

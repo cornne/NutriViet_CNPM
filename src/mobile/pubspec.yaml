@@ -22,4 +22,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/textures/gsm_glass_solid.png
+    - assets/textures/gsm_glass_subtle.png
+    - assets/textures/gsm_glass_chip.png
+    - assets/textures/gsm_glass_tag.png
 

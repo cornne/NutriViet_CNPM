@@ -10,6 +10,7 @@ import '../services/auth_service.dart';
 import '../services/local_guest_store.dart';
 import '../services/profile_service.dart';
 import '../theme/nutriviet_glass.dart';
+import '../theme/nutriviet_liquid_glass.dart';
 import '../theme/nutriviet_route.dart';
 import '../widgets/nutriviet_glass_modal.dart';
 import '../widgets/nutriviet_notice.dart';
@@ -1446,50 +1447,58 @@ class _HomeScreenState extends State<HomeScreen> {
           HapticFeedback.selectionClick();
           _loadCategoryConcepts(id);
         },
-        child: Container(
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(22),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: isSelected
-                  ? const [Color(0xF0E2F8EB), Color(0xDCD0EEDF)]
-                  : const [Color(0xF2FFFFFF), Color(0xDCF3F6F9)],
+        child: NutriVietSimulatedGlassRim(
+          cornerRadius: 22,
+          tone: isSelected
+              ? NutriVietLiquidRimTone.emerald
+              : NutriVietLiquidRimTone.light,
+          strokeWidth: isSelected ? 1.15 : 1.0,
+          showSpecularSheen: isSelected,
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: isSelected
+                    ? const [Color(0xF0E2F8EB), Color(0xDCD0EEDF)]
+                    : const [Color(0xF2FFFFFF), Color(0xDCF3F6F9)],
+              ),
+              border: Border.all(
+                color: isSelected
+                    ? _brandGreen.withValues(alpha: 0.34)
+                    : const Color(0xFFE2ECE6),
+                width: 1.0,
+              ),
             ),
-            border: Border.all(
-              color: isSelected
-                  ? _brandGreen.withValues(alpha: 0.48)
-                  : const Color(0xFFE2ECE6),
-              width: 1.2,
-            ),
-          ),
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  PhosphorIcon(
-                    icon,
-                    size: 16,
-                    color: isSelected ? _brandGreen : const Color(0xFF4B5563),
-                    duotoneSecondaryOpacity: 0.30,
-                    duotoneSecondaryColor: _brandGreen,
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: isSelected ? _brandGreen : const Color(0xFF1F2937),
-                      letterSpacing: -0.1,
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PhosphorIcon(
+                      icon,
+                      size: 16,
+                      color: isSelected ? _brandGreen : const Color(0xFF4B5563),
+                      duotoneSecondaryOpacity: 0.30,
+                      duotoneSecondaryColor: _brandGreen,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 5),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: isSelected ? _brandGreen : const Color(0xFF1F2937),
+                        letterSpacing: -0.1,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

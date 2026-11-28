@@ -4,6 +4,7 @@ import '../l10n/app_locale.dart';
 import '../services/auth_service.dart';
 import '../services/local_guest_store.dart';
 import '../theme/nutriviet_glass.dart';
+import '../theme/nutriviet_liquid_glass.dart';
 import '../theme/nutriviet_route.dart';
 import '../widgets/nutriviet_glass_modal.dart';
 import '../widgets/nutriviet_notice.dart';
@@ -931,20 +932,17 @@ class _LoginScreenState extends State<LoginScreen> {
                       );
                       if (mounted) setState(() {});
                     },
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 44),
+                    child: NutriVietLiquidGlassSurface(
+                      cornerRadius: 22,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
-                        vertical: 10,
+                        vertical: 11,
                       ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(22),
-                        color: const Color(0xFFFAFDFB),
-                        border: Border.all(
-                          color: NutriVietGlass.borderSubtle,
-                          width: 1.1,
-                        ),
-                      ),
+                      tintColor: const Color(0xB8FAFDFB),
+                      glazeColor: const Color(0x29DCDCDC),
+                      fallbackColor: const Color(0xFFFAFDFB),
+                      fallbackBorderColor: NutriVietGlass.borderSubtle,
+                      rimTone: NutriVietLiquidRimTone.light,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
