@@ -1397,6 +1397,152 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'showNutriVietGlassSheet tracks vertical drag 1:1 with zero release jump and closes at weighted speed',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(434, 964));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    showNutriVietGlassSheet<void>(
+                      context: ctx,
+                      builder: (_) => const SizedBox(
+                        key: ValueKey('sheet_body'),
+                        height: 300,
+                        child: Center(child: Text('Kéo thử sheet')),
+                      ),
+                    );
+                  },
+                  child: const Text('Mở sheet vật lý'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1. Open sheet and measure resting top Y0 and height H.
+      await tester.tap(find.text('Mở sheet vật lý'));
+      await tester.pumpAndSettle();
+
+      final sheetFinder = find.byKey(const ValueKey('sheet_body'));
+      expect(sheetFinder, findsOneWidget);
+      final double y0 = tester.getTopLeft(sheetFinder).dy;
+
+      // 2. Drag down 60dp slowly -> must track 1:1 (60dp +- 2dp, NOT 3x!).
+      final TestGesture dragShort = await tester.startGesture(
+        tester.getCenter(sheetFinder),
+      );
+      await dragShort.moveBy(const Offset(0, 60));
+      await tester.pump();
+      final double yDragged60 = tester.getTopLeft(sheetFinder).dy;
+      expect(yDragged60 - y0, closeTo(60.0, 2.0));
+
+      // 3. Release before threshold (< 34%) -> must spring back to Y0 and stay open.
+      await dragShort.up();
+      await tester.pumpAndSettle();
+      expect(sheetFinder, findsOneWidget);
+      expect(tester.getTopLeft(sheetFinder).dy, closeTo(y0, 1.5));
+
+      // 4. Drag down 150dp (past 34% dismiss threshold) -> tracks 1:1, zero jump on release, then dismisses.
+      final TestGesture dragDismiss = await tester.startGesture(
+        tester.getCenter(sheetFinder),
+      );
+      await dragDismiss.moveBy(const Offset(0, 150));
+      await tester.pump();
+      final double yDragged150 = tester.getTopLeft(sheetFinder).dy;
+      expect(yDragged150 - y0, closeTo(150.0, 2.0));
+
+      await dragDismiss.up();
+      await tester.pump(); // Immediate frame after release must NOT teleport!
+      final double yImmediateAfterRelease = tester.getTopLeft(sheetFinder).dy;
+      expect((yImmediateAfterRelease - yDragged150).abs(), lessThan(8.0));
+
+      await tester.pumpAndSettle();
+      expect(sheetFinder, findsNothing);
+
+      // 5. Programmatic close (tap scrim) must glide smoothly over ~230ms (still visible at 100ms!).
+      await tester.tap(find.text('Mở sheet vật lý'));
+      await tester.pumpAndSettle();
+      expect(sheetFinder, findsOneWidget);
+
+      await tester.tapAt(const Offset(200, 120)); // tap dark barrier above sheet
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final double yMidClose = tester.getTopLeft(sheetFinder).dy;
+      expect(yMidClose, greaterThan(y0 + 20.0));
+      expect(yMidClose, lessThan(964.0 - 40.0));
+
+      await tester.pumpAndSettle();
+      expect(sheetFinder, findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'LocalGuestStore self-heals legacy GREEN/high scans and NutriVietRiskPill renders all 3 tiers',
+    (WidgetTester tester) async {
+      await AppLocale.setLanguage('vi');
+      SharedPreferences.setMockInitialValues({
+        'nv_guest_scans': jsonEncode([
+          {
+            'id': 101,
+            'label_title': 'Bánh quy thường',
+            'raw_text': 'Water, wheat flour, sugar, salt, citric acid',
+            'verdict': 'GREEN',
+            'risk_level': 'high',
+            'risk_label_vi': 'Nguy cơ cao',
+            'warning_count': 0,
+            'additive_count': 1,
+            'created_at': DateTime.now().toIso8601String(),
+          },
+          {
+            'id': 102,
+            'label_title': 'Sữa đậu phộng',
+            'raw_text': 'Peanuts, sugar',
+            'verdict': 'RED',
+            'risk_level': 'high',
+            'risk_label_vi': 'Nguy cơ cao',
+            'warning_count': 1,
+            'additive_count': 1,
+            'created_at': DateTime.now().toIso8601String(),
+          },
+        ]),
+      });
+
+      final res = await LocalGuestStore.getScans();
+      final scans = List<Map<String, dynamic>>.from(res['scans'] as List);
+      expect(scans[0]['risk_level'], 'safe');
+      expect(scans[0]['risk_label_vi'], 'An toàn');
+      expect(scans[1]['risk_level'], 'high');
+      expect(res['warning_scans'], 1);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                NutriVietRiskPill(riskLevel: 'safe'),
+                NutriVietRiskPill(riskLevel: 'low'),
+                NutriVietRiskPill(riskLevel: 'high'),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('An toàn'), findsOneWidget);
+      expect(find.text('Nguy cơ thấp'), findsOneWidget);
+      expect(find.text('Nguy cơ cao'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 void _noop() {}
