@@ -1111,9 +1111,10 @@ class _FamilyProfilesSheetState extends State<_FamilyProfilesSheet> {
         constraints: BoxConstraints(maxHeight: maxHeight),
         child: NutriVietGlassScrollArea(
           child: SingleChildScrollView(
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
+            // Do NOT force AlwaysScrollableScrollPhysics here: when the family
+            // sheet fits without overflowing, vertical drags must flow cleanly
+            // to _NutriVietFastSheetRoute for 1:1 pull-to-dismiss.
+            physics: const BouncingScrollPhysics(),
             child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
