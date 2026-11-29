@@ -589,10 +589,13 @@ class ProfileService {
   static Map<String, dynamic>? peekCachedCategoryConcepts({
     required String category,
     List<String> allergens = const [],
+    List<String> chronics = const [],
     int limit = 20,
   }) {
     final sortedAllergens = List<String>.from(allergens)..sort();
-    final cacheKey = '$category|${sortedAllergens.join(",")}|$limit';
+    final sortedChronics = List<String>.from(chronics)..sort();
+    final cacheKey =
+        '$category|${sortedAllergens.join(",")}|${sortedChronics.join(",")}|$limit';
     final cached = _categoryCache[cacheKey];
     if (cached != null &&
         DateTime.now().difference(cached.fetchedAt) < _categoryCacheTtl) {
@@ -604,11 +607,14 @@ class ProfileService {
   static Future<Map<String, dynamic>> getCategoryConcepts({
     required String category,
     List<String> allergens = const [],
+    List<String> chronics = const [],
     String? lang,
     int limit = 20,
   }) async {
     final sortedAllergens = List<String>.from(allergens)..sort();
-    final cacheKey = '$category|${sortedAllergens.join(",")}|$limit';
+    final sortedChronics = List<String>.from(chronics)..sort();
+    final cacheKey =
+        '$category|${sortedAllergens.join(",")}|${sortedChronics.join(",")}|$limit';
     final cached = _categoryCache[cacheKey];
     if (cached != null &&
         DateTime.now().difference(cached.fetchedAt) < _categoryCacheTtl) {
@@ -616,8 +622,9 @@ class ProfileService {
     }
 
     final alParam = Uri.encodeQueryComponent(sortedAllergens.join(','));
+    final chParam = Uri.encodeQueryComponent(sortedChronics.join(','));
     final res = await _getJson(
-      '/foodon/category?category=$category&allergens=$alParam&lang=en&limit=$limit',
+      '/foodon/category?category=$category&allergens=$alParam&chronics=$chParam&lang=en&limit=$limit',
     );
     if (res['_ok'] == true) {
       final payload = <String, dynamic>{

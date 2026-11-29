@@ -7,12 +7,16 @@ import {
 import { hashPassword, randomNumericOtp, verifyPassword } from "../src/crypto";
 import { parseFromAddress, sendPasswordResetOtpEmail, sendVerificationEmail } from "../src/email";
 import {
+  computeConceptRisk,
+  computeEvaluationRisk,
   extractBareAdditiveCodes,
   formatCleanEnglishTitle,
   hasVietnameseDiacritics,
   isDirectAllergenMatch,
+  isHighConcernConcept,
   isTraceStatement,
   levenshteinDistance,
+  normalizeEcodeBase,
   normalizeEnKey,
   repairOcrEcodes,
   repairOcrWordHomoglyphs,
@@ -551,5 +555,147 @@ Bột mì (48%), sữa bột nguyên kem (6%), chất nhũ hóa (INS 322(i) / E3
         outcome: "ok",
       });
     }
+  });
+
+  it("normalizeEcodeBase & computeConceptRisk separate safe GRAS, moderate caution, high-concern additives, and personal triggers", () => {
+    expect(normalizeEcodeBase("INS 322(i)")).toBe("e322");
+    expect(normalizeEcodeBase("E460i")).toBe("e460");
+    expect(normalizeEcodeBase("INS 150d")).toBe("e150d");
+    expect(normalizeEcodeBase("E160a(i)")).toBe("e160a");
+    expect(normalizeEcodeBase("E102")).toBe("e102");
+
+    // 1. GRAS / natural additives & whole foods -> SAFE
+    expect(
+      computeConceptRisk({
+        curie: "CHEBI:30769",
+        label_en: "citric acid",
+        food_type: "chemical,nutrient",
+        parent_curie: "FOODON:03412972",
+        allergens: [],
+        chronics: [],
+        ecodes: ["E330", "INS330"],
+      }).risk_level
+    ).toBe("safe");
+
+    expect(
+      computeConceptRisk({
+        curie: "CHEBI:3962",
+        label_en: "curcumin",
+        food_type: "chemical,nutrient",
+        parent_curie: "FOODON:03412972",
+        allergens: [],
+        chronics: [],
+        ecodes: ["E100", "INS100(I)"],
+      }).risk_level
+    ).toBe("safe");
+
+    expect(
+      computeConceptRisk({
+        curie: "FOODON:03301234",
+        label_en: "fresh apple",
+        food_type: "fruit",
+        parent_curie: "FOODON:00001057",
+        allergens: [],
+        chronics: [],
+        ecodes: [],
+      }).risk_level
+    ).toBe("safe");
+
+    // 2. Lecithin (E322) is safe for non-soy-allergic user, HIGH for soy-allergic user
+    const lecithin = {
+      curie: "CHEBI:64482",
+      label_en: "lecithin",
+      food_type: "chemical,nutrient",
+      parent_curie: "FOODON:03412972",
+      allergens: ["soy"],
+      chronics: [],
+      ecodes: ["E322", "INS322(I)"],
+    };
+    expect(computeConceptRisk(lecithin).risk_level).toBe("safe");
+    expect(
+      computeConceptRisk(lecithin, { userAllergens: new Set(["soy"]) }).risk_level
+    ).toBe("high");
+
+    // 3. Sugar & Table Salt & Butter -> LOW for healthy user, HIGH when matching user profile
+    const sugar = {
+      curie: "FOODON:03420108",
+      label_en: "sugar",
+      food_type: "",
+      parent_curie: "",
+      allergens: [],
+      chronics: ["diabetes"],
+      ecodes: [],
+    };
+    expect(computeConceptRisk(sugar).risk_level).toBe("low");
+    expect(
+      computeConceptRisk(sugar, { userChronics: new Set(["diabetes"]) }).risk_level
+    ).toBe("high");
+
+    const butter = {
+      curie: "FOODON:03310351",
+      label_en: "butter",
+      food_type: "dairy,animal",
+      parent_curie: "",
+      allergens: ["milk"],
+      chronics: [],
+      ecodes: [],
+    };
+    expect(computeConceptRisk(butter).risk_level).toBe("low");
+    expect(
+      computeConceptRisk(butter, { userAllergens: new Set(["milk"]) }).risk_level
+    ).toBe("high");
+
+    // 4. MSG (E621) -> LOW for healthy user, HIGH for hypertension/gout
+    const msg = {
+      curie: "CHEBI:64220",
+      label_en: "monosodium glutamate",
+      food_type: "chemical,nutrient",
+      parent_curie: "CHEBI:38700",
+      allergens: [],
+      chronics: ["gout", "hypertension"],
+      ecodes: ["E621", "INS621"],
+    };
+    expect(computeConceptRisk(msg).risk_level).toBe("low");
+    expect(
+      computeConceptRisk(msg, { userChronics: new Set(["hypertension"]) }).risk_level
+    ).toBe("high");
+
+    // 5. EFSA/FDA high-concern synthetic additives (Tartrazine E102, Saccharin E954, Borax E285) -> always HIGH
+    expect(isHighConcernConcept(["E102", "INS102"], "Tartrazine")).toBe(true);
+    expect(isHighConcernConcept(["E330"], "Citric Acid")).toBe(false);
+    expect(
+      computeConceptRisk({
+        curie: "CHEBI:32111",
+        label_en: "saccharin",
+        food_type: "chemical,nutrient,sweetener",
+        parent_curie: "",
+        allergens: [],
+        chronics: ["diabetes"],
+        ecodes: ["E954", "INS954"],
+      }).risk_level
+    ).toBe("high");
+  });
+
+  it("computeEvaluationRisk aligns product risk_level with personalized verdict instead of forcing GREEN labels to high", () => {
+    expect(computeEvaluationRisk({ verdict: "GREEN", hasHighConcernAdditive: false })).toEqual({
+      risk_level: "safe",
+      risk_label_vi: "An toàn",
+      risk_label_en: "Safe",
+    });
+    expect(computeEvaluationRisk({ verdict: "GREEN", hasHighConcernAdditive: true })).toEqual({
+      risk_level: "low",
+      risk_label_vi: "Nguy cơ thấp",
+      risk_label_en: "Low risk",
+    });
+    expect(computeEvaluationRisk({ verdict: "YELLOW", hasHighConcernAdditive: false })).toEqual({
+      risk_level: "low",
+      risk_label_vi: "Nguy cơ thấp",
+      risk_label_en: "Low risk",
+    });
+    expect(computeEvaluationRisk({ verdict: "RED", hasHighConcernAdditive: false })).toEqual({
+      risk_level: "high",
+      risk_label_vi: "Nguy cơ cao",
+      risk_label_en: "High risk",
+    });
   });
 });

@@ -42,15 +42,221 @@ export const FOODON_CHRONIC_ROOTS: Record<string, string[]> = {
     "CHEBI:17992", "CHEBI:17234", "CHEBI:15824", "CHEBI:17306",
   ],
   hypertension: [
-    "FOODON:00002215", "FOODON:03309954", "CHEBI:24866", "CHEBI:26710",
+    "FOODON:03309954", "CHEBI:24866", "CHEBI:26710",
     "CHEBI:38700", "CHEBI:26708", "CHEBI:64220",
   ],
   gout: ["CHEBI:64220", "CHEBI:26385", "FOODON:03411433", "FOODON:00001258"],
   cholesterol: [
-    "FOODON:00001040", "FOODON:02010033", "FOODON:03302051", "CHEBI:16113",
-    "CHEBI:26607", "FOODON:03310232", "FOODON:03301829", "FOODON:03411286",
+    "FOODON:02010033", "FOODON:03302051", "CHEBI:16113",
+    "CHEBI:26607", "FOODON:03310232",
   ],
 };
+
+// Evidence-based food additive hazard tiers (EFSA / FDA / IARC / Codex Alimentarius)
+export const HIGH_CONCERN_ECODES = new Set([
+  // Synthetic azo & coal-tar dyes (EFSA Southampton Six / FDA-restricted / EU-banned)
+  "e102", "e104", "e110", "e122", "e123", "e124", "e127", "e128", "e129",
+  "e131", "e133", "e142", "e151", "e154", "e155", "e171", "e173", "e180",
+  // Sulfites (asthma/allergy triggers), nitrites/nitrates (IARC 2A), borates (banned in general food)
+  "e220", "e221", "e222", "e223", "e224", "e226", "e227", "e228",
+  "e230", "e231", "e232", "e233", "e239",
+  "e249", "e250", "e251", "e252", "e284", "e285",
+  // Synthetic antioxidants, BVO, flour bleaches, high-concern artificial sweeteners
+  "e310", "e311", "e312", "e319", "e320", "e321", "e385", "e443",
+  "e924", "e925", "e926", "e927a", "e951", "e952", "e954",
+]);
+
+export const CAUTION_ECODES = new Set([
+  "e120", "e132", "e150c", "e150d",
+  "e200", "e202", "e203", "e210", "e211", "e212", "e213",
+  "e214", "e215", "e216", "e217", "e218", "e219",
+  "e280", "e281", "e282", "e283",
+  "e338", "e339", "e340", "e341", "e343",
+  "e407", "e407a", "e420", "e421",
+  "e432", "e433", "e434", "e435", "e436",
+  "e450", "e451", "e452", "e466",
+  "e471", "e472a", "e472b", "e472c", "e472e", "e475", "e476", "e481", "e482",
+  "e512", "e520", "e521", "e522", "e523", "e551", "e554", "e555", "e556", "e559",
+  "e620", "e621", "e622", "e623", "e624", "e625", "e627", "e631", "e635",
+  "e905", "e950", "e955", "e965", "e967", "e968",
+]);
+
+export const SAFE_GRAS_ECODES = new Set([
+  // Natural pigments & minerals
+  "e100", "e101", "e140", "e141", "e150a",
+  "e160a", "e160b", "e160c", "e160d", "e160e", "e160f",
+  "e161b", "e162", "e163", "e170",
+  // Organic acids, vitamins, tocopherols, lecithin
+  "e260", "e261", "e262", "e263", "e270", "e290", "e296", "e297",
+  "e300", "e301", "e302", "e304", "e306", "e307", "e308", "e309",
+  "e322", "e325", "e326", "e327", "e330", "e331", "e332", "e333",
+  "e334", "e335", "e336", "e337", "e375",
+  // Natural plant gums, pectin, cellulose, leavening, inert gases
+  "e400", "e401", "e402", "e403", "e404", "e406",
+  "e410", "e412", "e414", "e415", "e440", "e460",
+  "e500", "e501", "e503", "e504", "e508", "e509", "e516",
+  "e901", "e941", "e942", "e948", "e960",
+]);
+
+const HIGH_CONCERN_LABEL_RE =
+  /\b(trans[\s-]?fat|partially hydrogenated|borax|boric acid|potassium bromate|sodium nitrite|potassium nitrite|sodium nitrate|tartrazine|sunset yellow|allura red|ponceau 4r|erythrosin|aspartame|saccharin|cyclamate|butylated hydroxyanisole|butylated hydroxytoluene|titanium dioxide|azodicarbonamide)\b/i;
+
+const ADDITIVE_PARENT_CURIES = new Set([
+  "FOODON:03412972",
+  "CHEBI:38700",
+  "CHEBI:26513",
+  "CHEBI:50860",
+  "CHEBI:35286",
+  "CHEBI:22723",
+]);
+
+export type RiskLevel = "high" | "low" | "safe";
+
+export interface ConceptRiskResult {
+  risk_level: RiskLevel;
+  risk_label_vi: string;
+  risk_label_en: string;
+}
+
+export interface ConceptRiskInput {
+  curie: string;
+  label_en: string;
+  food_type: string;
+  parent_curie: string;
+  allergens: string[];
+  chronics: string[];
+  ecodes: string[];
+  lineageCuries?: string[];
+}
+
+export interface ConceptRiskContext {
+  userAllergens?: ReadonlySet<string>;
+  userChronics?: ReadonlySet<string>;
+  category?: string;
+}
+
+const RISK_HIGH: ConceptRiskResult = {
+  risk_level: "high",
+  risk_label_vi: "Nguy cơ cao",
+  risk_label_en: "High risk",
+};
+
+const RISK_LOW: ConceptRiskResult = {
+  risk_level: "low",
+  risk_label_vi: "Nguy cơ thấp",
+  risk_label_en: "Low risk",
+};
+
+const RISK_SAFE: ConceptRiskResult = {
+  risk_level: "safe",
+  risk_label_vi: "An toàn",
+  risk_label_en: "Safe",
+};
+
+export function normalizeEcodeBase(raw: string): string {
+  const cleaned = (raw || "")
+    .toLowerCase()
+    .replace(/\s+/g, "")
+    .replace(/^ins/, "e")
+    .replace(/\([ivx]+\)$/i, "");
+  const m = cleaned.match(/^(e\d{3,4})([a-h])?(?:i{1,3}|iv)?$/);
+  if (!m) return cleaned;
+  return m[2] ? `${m[1]}${m[2]}` : m[1];
+}
+
+export function isHighConcernConcept(ecodes: string[], labelEn = ""): boolean {
+  const norm = (ecodes || []).map(normalizeEcodeBase).filter(Boolean);
+  if (norm.some((e) => HIGH_CONCERN_ECODES.has(e))) return true;
+  return HIGH_CONCERN_LABEL_RE.test(labelEn || "");
+}
+
+export function computeConceptRisk(
+  input: ConceptRiskInput,
+  ctx: ConceptRiskContext = {}
+): ConceptRiskResult {
+  const ft = (input.food_type || "").toLowerCase();
+  const par = (input.parent_curie || "").toUpperCase();
+  const curieUp = (input.curie || "").toUpperCase();
+  const lblLow = (input.label_en || "").toLowerCase();
+  const als = (input.allergens || []).map((a) => a.toLowerCase()).filter(Boolean);
+  const chs = (input.chronics || []).map((c) => c.toLowerCase()).filter(Boolean);
+  const normEcodes = (input.ecodes || []).map(normalizeEcodeBase).filter(Boolean);
+  const lineageSet = new Set((input.lineageCuries || []).map((c) => c.toUpperCase()));
+  if (curieUp) lineageSet.add(curieUp);
+
+  const userAls = ctx.userAllergens;
+  const userChs = ctx.userChronics;
+
+  // 1. Personal allergen trigger (standard code or custom curie:...) -> HIGH
+  if (userAls && userAls.size > 0) {
+    const hitsStandard = als.some((a) => userAls.has(a));
+    let hitsCustom = false;
+    for (const u of userAls) {
+      if (u.startsWith("curie:") && lineageSet.has(u.slice(6).toUpperCase())) {
+        hitsCustom = true;
+        break;
+      }
+    }
+    if (hitsStandard || hitsCustom) return RISK_HIGH;
+  }
+
+  // 2. Evidence-based high-concern synthetic additives or trans-fat/banned hazards -> HIGH
+  if (isHighConcernConcept(normEcodes, lblLow)) {
+    return RISK_HIGH;
+  }
+
+  // 3. Personal chronic condition trigger -> HIGH (personalized advisory on concept cards)
+  if (userChs && userChs.size > 0 && chs.some((c) => userChs.has(c))) {
+    return RISK_HIGH;
+  }
+
+  // 4. Recognized vitamins, minerals & GRAS benign additives (when not personal triggers) -> SAFE
+  const isVitamin =
+    lineageSet.has("CHEBI:176838") ||
+    lineageSet.has("CHEBI:30527") ||
+    lineageSet.has("CHEBI:33229") ||
+    lblLow.includes("vitamin");
+  if (isVitamin && !normEcodes.some((e) => CAUTION_ECODES.has(e))) {
+    return RISK_SAFE;
+  }
+  if (
+    normEcodes.length > 0 &&
+    normEcodes.every((e) => SAFE_GRAS_ECODES.has(e)) &&
+    chs.length === 0
+  ) {
+    return RISK_SAFE;
+  }
+
+  // 5. Moderate caution: ADI-limited additives, unclassified synthetic chemicals,
+  //    general major allergens (not in user's profile), or chronic dietary triggers (general user)
+  const isAdditiveOrChemical =
+    normEcodes.length > 0 ||
+    (ft.includes("chemical") && !ft.includes("nutrient")) ||
+    ADDITIVE_PARENT_CURIES.has(par) ||
+    lineageSet.has("FOODON:03412972");
+
+  if (
+    normEcodes.some((e) => CAUTION_ECODES.has(e)) ||
+    isAdditiveOrChemical ||
+    als.length > 0 ||
+    chs.length > 0
+  ) {
+    return RISK_LOW;
+  }
+
+  // 6. Ordinary natural whole foods & nutrients with no risk flags -> SAFE
+  return RISK_SAFE;
+}
+
+export function computeEvaluationRisk(params: {
+  verdict: string;
+  hasHighConcernAdditive: boolean;
+}): ConceptRiskResult {
+  const v = (params.verdict || "GREEN").toUpperCase();
+  if (v === "RED") return RISK_HIGH;
+  if (v === "YELLOW" || params.hasHighConcernAdditive) return RISK_LOW;
+  return RISK_SAFE;
+}
 
 export const ALLERGEN_REPRESENTATIVE_CURIES: Record<string, string> = {
   milk: "FOODON:03310351",
@@ -505,48 +711,39 @@ export class D1FoodOnEngine {
     return chain.map((n) => `${n.curie} (${n.label_en})`).join(" -> ");
   }
 
-  async classifyConceptRisk(curie: string): Promise<{ risk_level: string; risk_label_vi: string; risk_label_en: string }> {
+  async classifyConceptRisk(
+    curie: string,
+    ctx: ConceptRiskContext = {}
+  ): Promise<ConceptRiskResult> {
     const info = await this.getConcept(curie);
-    if (!info) return { risk_level: "low", risk_label_vi: "Low risk", risk_label_en: "Low risk" };
-
-    const ft = info.food_type || "";
-    const par = info.parent_curie || "";
-    const als = splitCsv(info.allergen_codes);
-    const chs = splitCsv(info.chronic_codes);
-    const lblLow = (info.label_en || "").toLowerCase();
+    if (!info) return RISK_LOW;
     const lineage = await this.getLineage(curie, 4);
-    const lineageSet = new Set(lineage.map((n) => n.curie));
-
-    if (als.length === 0 && chs.length === 0) {
-      const isVit =
-        lineageSet.has("CHEBI:176838") ||
-        lineageSet.has("CHEBI:30527") ||
-        lineageSet.has("CHEBI:33229") ||
-        lblLow.includes("vitamin") ||
-        (ft.includes("nutrient") &&
-          !["CHEBI:26195", "CHEBI:38700", "CHEBI:22723", "FOODON:03412972"].includes(par));
-      if (isVit) return { risk_level: "safe", risk_label_vi: "Safe", risk_label_en: "Safe" };
-    }
-
-    if (
-      als.length > 0 ||
-      chs.length > 0 ||
-      (ft.includes("chemical") && !ft.includes("nutrient")) ||
-      ["FOODON:03412972", "CHEBI:38700", "CHEBI:26513", "CHEBI:50860", "CHEBI:35286", "CHEBI:22723"].includes(par)
-    ) {
-      return { risk_level: "high", risk_label_vi: "High risk", risk_label_en: "High risk" };
-    }
-
-    return { risk_level: "low", risk_label_vi: "Low risk", risk_label_en: "Low risk" };
+    return computeConceptRisk(
+      {
+        curie,
+        label_en: info.label_en || "",
+        food_type: info.food_type || "",
+        parent_curie: info.parent_curie || "",
+        allergens: splitCsv(info.allergen_codes),
+        chronics: splitCsv(info.chronic_codes),
+        ecodes: splitCsv(info.ecodes),
+        lineageCuries: lineage.map((n) => n.curie),
+      },
+      ctx
+    );
   }
 
-  async buildConceptCard(curie: string, primaryCode = ""): Promise<Record<string, unknown>> {
+  async buildConceptCard(
+    curie: string,
+    primaryCode = "",
+    ctx: ConceptRiskContext = {}
+  ): Promise<Record<string, unknown>> {
     const info = await this.getConcept(curie);
     if (!info) return { code: primaryCode || curie, curie, title: curie, title_en: curie, title_vi: curie };
     const synsMap = await this.getSynonymsBatch([curie], 8);
     const enTerms = synsMap.get(curie) ?? [];
     const lineageNodes = await this.getLineage(curie, 4);
-    const risk = await this.classifyConceptRisk(curie);
+    const risk = await this.classifyConceptRisk(curie, ctx);
 
     const als = splitCsv(info.allergen_codes);
     const chs = splitCsv(info.chronic_codes);
@@ -598,7 +795,7 @@ export class D1FoodOnEngine {
       ecodes: ecs.map((e) => e.toUpperCase()),
       risk_level: risk.risk_level,
       risk_label: risk.risk_label_en,
-      risk_label_vi: risk.risk_label_en,
+      risk_label_vi: risk.risk_label_vi,
       risk_label_en: risk.risk_label_en,
       lineage: this.formatLineageString(lineageNodes),
       lineage_nodes: enrichedLineage,
@@ -710,7 +907,10 @@ export class D1FoodOnEngine {
     return scoreRows(cand2.results);
   }
 
-  async recognizeIngredient(rawToken: string): Promise<Record<string, unknown>> {
+  async recognizeIngredient(
+    rawToken: string,
+    riskCtx: ConceptRiskContext = {}
+  ): Promise<Record<string, unknown>> {
     const cleanToken = (rawToken || "").replace(/\s+/g, " ").trim();
     if (!cleanToken) {
       return { input: rawToken, matched: false, matches: [], allergens: [], chronics: [] };
@@ -724,7 +924,7 @@ export class D1FoodOnEngine {
       const info = await this.getConcept(curie);
       if (!info) return;
       seenCuries.add(curie);
-      const card = await this.buildConceptCard(curie);
+      const card = await this.buildConceptCard(curie, "", riskCtx);
       matchedRecords.push({
         curie,
         label_en: info.label_en,
@@ -741,6 +941,9 @@ export class D1FoodOnEngine {
         allergens: splitCsv(info.allergen_codes),
         chronics: splitCsv(info.chronic_codes),
         ecodes: splitCsv(info.ecodes),
+        risk_level: card.risk_level,
+        risk_label_vi: card.risk_label_vi,
+        risk_label_en: card.risk_label_en,
         lineage: card.lineage,
         lineage_nodes: card.lineage_nodes,
       });
@@ -977,7 +1180,13 @@ export class D1FoodOnEngine {
     for (const item of userAllergens || []) {
       if (typeof item === "string") {
         const code = item.trim();
-        if (code) profileSeverity.set(code, "high");
+        if (code) {
+          profileSeverity.set(code, "high");
+          if (code.startsWith("curie:")) {
+            const targetC = code.slice(6).trim().toUpperCase();
+            if (targetC) customCurieTargets.set(targetC, code);
+          }
+        }
       } else if (item && typeof item === "object") {
         const code = String(item.code ?? item.allergen_code ?? "").trim();
         const sev = String(item.severity ?? "high").toLowerCase();
@@ -993,13 +1202,18 @@ export class D1FoodOnEngine {
       }
     }
 
+    const riskCtx: ConceptRiskContext = {
+      userAllergens: new Set(Array.from(profileSeverity.keys()).map((k) => k.toLowerCase())),
+      userChronics: new Set(Array.from(chronicSet).map((k) => k.toLowerCase())),
+    };
+
     const tokenResults: Array<Record<string, unknown>> = [];
     const redTriggers: Array<Record<string, unknown>> = [];
     const yellowTriggers: Array<Record<string, unknown>> = [];
 
     for (const tok of ingredientTokens.slice(0, 60)) {
       const isTrace = isTraceStatement(tok);
-      const res = await this.recognizeIngredient(tok);
+      const res = await this.recognizeIngredient(tok, riskCtx);
       const matches = (res.matches as Array<Record<string, unknown>>) || [];
       const triggeredCodes: string[] = [];
       const triggeredChronics: string[] = [];
@@ -1149,17 +1363,20 @@ export class D1FoodOnEngine {
     }
 
     const detectedAdditives: Array<Record<string, unknown>> = [];
-    let highestRisk = "safe";
+    const seenAdditives = new Set<string>();
+    let hasHighConcernAdditive = false;
     for (const td of tokenResults) {
       for (const m of (td.matches as Array<Record<string, unknown>>) || []) {
         const c = String(m.curie ?? "");
-        const rk = (await this.classifyConceptRisk(c)).risk_level;
-        if (rk === "high") highestRisk = "high";
-        else if (rk === "low" && highestRisk === "safe") highestRisk = "low";
         const ecs = (m.ecodes as string[]) || [];
+        const lbl = String(m.label_en ?? "");
         const lin = String(m.lineage ?? "");
-        if (ecs.length > 0 || lin.includes("FOODON:03412972")) {
-          detectedAdditives.push(await this.buildConceptCard(c));
+        if (isHighConcernConcept(ecs, lbl)) {
+          hasHighConcernAdditive = true;
+        }
+        if ((ecs.length > 0 || lin.includes("FOODON:03412972")) && c && !seenAdditives.has(c)) {
+          seenAdditives.add(c);
+          detectedAdditives.push(await this.buildConceptCard(c, "", riskCtx));
         }
       }
     }
@@ -1170,15 +1387,9 @@ export class D1FoodOnEngine {
         ? detectedAdditives.length
         : tokenResults.filter((d) => d.matched === true).length;
 
-    let riskLevel = "safe";
-    let riskLabelVi = "An toàn";
-    if (verdict === "RED" || highestRisk === "high") {
-      riskLevel = "high";
-      riskLabelVi = "Nguy cơ cao";
-    } else if (verdict === "YELLOW" || highestRisk === "low") {
-      riskLevel = "low";
-      riskLabelVi = "Nguy cơ thấp";
-    }
+    const evalRisk = computeEvaluationRisk({ verdict, hasHighConcernAdditive });
+    const riskLevel = evalRisk.risk_level;
+    const riskLabelVi = evalRisk.risk_label_vi;
 
     return {
       verdict,
@@ -1438,7 +1649,8 @@ export class D1FoodOnEngine {
   async getCategoryConcepts(
     category = "sugar",
     userAllergens: string[] = [],
-    limit = 20
+    limit = 20,
+    userChronics: string[] = []
   ): Promise<Record<string, unknown>> {
     const cat = (category || "sugar").toLowerCase().trim();
     const lim = Math.max(1, Math.min(limit || 20, 40));
@@ -1446,6 +1658,11 @@ export class D1FoodOnEngine {
       sugar: "diabetes",
       salt: "hypertension",
       fat: "cholesterol",
+    };
+    const riskCtx: ConceptRiskContext = {
+      userAllergens: new Set((userAllergens || []).map((a) => a.toLowerCase()).filter(Boolean)),
+      userChronics: new Set((userChronics || []).map((c) => c.toLowerCase()).filter(Boolean)),
+      category: cat,
     };
 
     const items: Array<Record<string, unknown>> = [];
@@ -1458,7 +1675,7 @@ export class D1FoodOnEngine {
       for (const c of roots) {
         if (this.conceptCache.get(c) && !seen.has(c)) {
           seen.add(c);
-          items.push(await this.buildConceptCard(c));
+          items.push(await this.buildConceptCard(c, "", riskCtx));
           if (items.length >= lim) break;
         }
       }
@@ -1471,7 +1688,7 @@ export class D1FoodOnEngine {
           this.conceptCache.set(r.curie, r);
           if (seen.has(r.curie)) continue;
           seen.add(r.curie);
-          items.push(await this.buildConceptCard(r.curie));
+          items.push(await this.buildConceptCard(r.curie, "", riskCtx));
           if (items.length >= lim) break;
         }
       }
@@ -1483,7 +1700,7 @@ export class D1FoodOnEngine {
       for (const c of repCuries) {
         if (this.conceptCache.get(c) && !seen.has(c)) {
           seen.add(c);
-          items.push(await this.buildConceptCard(c));
+          items.push(await this.buildConceptCard(c, "", riskCtx));
           if (items.length >= lim) break;
         }
       }
@@ -1497,7 +1714,7 @@ export class D1FoodOnEngine {
           this.conceptCache.set(r.curie, r);
           if (seen.has(r.curie)) continue;
           seen.add(r.curie);
-          items.push(await this.buildConceptCard(r.curie));
+          items.push(await this.buildConceptCard(r.curie, "", riskCtx));
           if (items.length >= lim) break;
         }
       }

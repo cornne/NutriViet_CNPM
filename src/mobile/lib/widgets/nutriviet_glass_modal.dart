@@ -62,7 +62,54 @@ Future<T?> showNutriVietGlassSheet<T>({
   );
 }
 
+/// Dynamic curve adapter for [_NutriVietFastSheetRoute]:
+/// - During programmatic open/close, applies natural weighted deceleration curves.
+/// - The instant the user touches/drags (and through the post-release glide),
+///   switches to `1:1` linear mapping with ZERO rebuilds and ZERO position jump.
+class _DragAwareSheetAnimation extends Animation<double>
+    with AnimationWithParentMixin<double> {
+  @override
+  final Animation<double> parent;
+  final Curve openCurve;
+  final Curve closeCurve;
+
+  bool linear = false;
+
+  _DragAwareSheetAnimation({
+    required this.parent,
+    required this.openCurve,
+    required this.closeCurve,
+  });
+
+  @override
+  double get value {
+    final double t = parent.value;
+    if (linear || t <= 0.0 || t >= 1.0) return t;
+    if (parent.status == AnimationStatus.reverse) {
+      return 1.0 - closeCurve.transform(1.0 - t);
+    }
+    return openCurve.transform(t);
+  }
+}
+
 class _NutriVietFastSheetRoute<T> extends PopupRoute<T> {
+  // Apple/iOS-style weighted sheet deceleration (fast responsive takeoff, silky settle).
+  static const Curve _openCurve = Cubic(0.32, 0.72, 0.0, 1.0);
+  // Smooth weighted close curve (starts gently, clears cleanly without snapping away).
+  static const Curve _closeCurve = Cubic(0.4, 0.0, 0.2, 1.0);
+  // Critically/over-damped springs (damping >= 2*sqrt(m*k)) required by
+  // AnimationController.fling for zero-oscillation physical settle.
+  static const SpringDescription _snapBackSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 420.0,
+    damping: 42.0,
+  );
+  static const SpringDescription _dismissFlingSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 300.0,
+    damping: 36.0,
+  );
+
   final WidgetBuilder builder;
   final CapturedThemes capturedThemes;
   final NutriVietGlassSheetAnchor anchor;
@@ -78,15 +125,10 @@ class _NutriVietFastSheetRoute<T> extends PopupRoute<T> {
   final String? _barrierLabel;
 
   final GlobalKey _sheetKey = GlobalKey();
-  bool _isDragging = false;
-  CurvedAnimation? _curved;
-
-  @override
-  void dispose() {
-    _curved?.dispose();
-    _curved = null;
-    super.dispose();
-  }
+  _DragAwareSheetAnimation? _sheetAnimation;
+  Animation<Offset>? _slideOffset;
+  bool _dragActive = false;
+  bool _dismissingFromDrag = false;
 
   _NutriVietFastSheetRoute({
     required this.builder,
@@ -115,10 +157,33 @@ class _NutriVietFastSheetRoute<T> extends PopupRoute<T> {
   String? get barrierLabel => _barrierLabel;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 195);
+  Duration get transitionDuration => const Duration(milliseconds: 260);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 150);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 230);
+
+  @override
+  void dispose() {
+    _sheetAnimation = null;
+    _slideOffset = null;
+    super.dispose();
+  }
+
+  Animation<Offset> _ensureSlideOffset(Animation<double> routeAnimation) {
+    if (_slideOffset != null && _sheetAnimation?.parent == routeAnimation) {
+      return _slideOffset!;
+    }
+    _sheetAnimation = _DragAwareSheetAnimation(
+      parent: routeAnimation,
+      openCurve: _openCurve,
+      closeCurve: _closeCurve,
+    );
+    _slideOffset = Tween<Offset>(
+      begin: const Offset(0.0, 1.0),
+      end: Offset.zero,
+    ).animate(_sheetAnimation!);
+    return _slideOffset!;
+  }
 
   double _measuredSheetHeight(BuildContext context) {
     final RenderBox? box =
@@ -130,30 +195,92 @@ class _NutriVietFastSheetRoute<T> extends PopupRoute<T> {
   }
 
   void _onDragStart(DragStartDetails _) {
-    _isDragging = true;
+    final AnimationController? ctrl = controller;
+    if (ctrl == null || _dismissingFromDrag) return;
+    _dragActive = true;
+    // Sync controller to the current visual position so switching to 1:1 linear
+    // tracking never causes a single-pixel jump even if grabbed mid-animation.
+    final double visual = _sheetAnimation?.value ?? ctrl.value;
+    _sheetAnimation?.linear = true;
+    ctrl.stop();
+    ctrl.value = visual;
   }
 
   void _onDragUpdate(BuildContext context, DragUpdateDetails details) {
     final AnimationController? ctrl = controller;
-    if (ctrl == null) return;
+    if (ctrl == null || !_dragActive || _dismissingFromDrag) return;
     final double h = _measuredSheetHeight(context);
-    final double next = (ctrl.value - (details.primaryDelta ?? 0.0) / h)
-        .clamp(0.0, 1.0);
-    ctrl.value = next;
+    final double dy = details.primaryDelta ?? 0.0;
+    // Exact 1:1 pixel tracking because SlideTransition wraps the sheet itself
+    // (height = h), NOT the full-screen Align container.
+    ctrl.value = (ctrl.value - dy / h).clamp(0.0, 1.0);
   }
 
   void _onDragEnd(BuildContext context, DragEndDetails details) {
-    _isDragging = false;
     final AnimationController? ctrl = controller;
-    if (ctrl == null) return;
-    final double velocity = details.primaryVelocity ?? 0.0;
-    if (velocity > 520.0 || ctrl.value < 0.72) {
+    if (ctrl == null || !_dragActive || _dismissingFromDrag) return;
+    _dragActive = false;
+
+    final double h = _measuredSheetHeight(context);
+    final double velocityPx = details.primaryVelocity ?? 0.0;
+    final bool flickedDown = velocityPx > 460.0;
+    final bool draggedPastThreshold = ctrl.value < 0.66;
+
+    if (flickedDown || draggedPastThreshold) {
+      _dismissingFromDrag = true;
+      _sheetAnimation?.linear = true;
+      final double current = ctrl.value;
       if (isCurrent) {
         navigator?.pop();
       }
+      if (current <= 0.001) {
+        ctrl.value = 0.0;
+        return;
+      }
+      if (flickedDown) {
+        // Carry the user's exact downward flick momentum seamlessly off-screen.
+        final double vNorm = (velocityPx / h).clamp(1.8, 6.0);
+        ctrl.fling(
+          velocity: -vNorm,
+          springDescription: _dismissFlingSpring,
+        );
+      } else {
+        // Smooth weighted glide for the remaining distance (no abrupt jump).
+        final int remainingMs = (240 * current).round().clamp(120, 240);
+        ctrl.animateBack(
+          0.0,
+          duration: Duration(milliseconds: remainingMs),
+          curve: Curves.easeOutCubic,
+        );
+      }
     } else {
-      ctrl.fling(velocity: 2.0);
+      _snapBackToOpen(ctrl, velocityPx, h);
     }
+  }
+
+  void _onDragCancel() {
+    if (!_dragActive || _dismissingFromDrag) return;
+    _dragActive = false;
+    final AnimationController? ctrl = controller;
+    if (ctrl == null || ctrl.value >= 0.999) {
+      _sheetAnimation?.linear = false;
+      return;
+    }
+    _snapBackToOpen(ctrl, 0.0, 320.0);
+  }
+
+  void _snapBackToOpen(AnimationController ctrl, double velocityPx, double h) {
+    final double vUp = (-velocityPx / h).clamp(1.5, 5.0);
+    ctrl
+        .fling(
+      velocity: vUp,
+      springDescription: _snapBackSpring,
+    )
+        .whenCompleteOrCancel(() {
+      if (!_dismissingFromDrag && ctrl.value >= 0.999) {
+        _sheetAnimation?.linear = false;
+      }
+    });
   }
 
   @override
@@ -182,15 +309,22 @@ class _NutriVietFastSheetRoute<T> extends PopupRoute<T> {
         onVerticalDragStart: _onDragStart,
         onVerticalDragUpdate: (d) => _onDragUpdate(context, d),
         onVerticalDragEnd: (d) => _onDragEnd(context, d),
+        onVerticalDragCancel: _onDragCancel,
         child: surface,
       );
     }
 
+    // CRITICAL: SlideTransition wraps the SHEET itself inside Align.bottomCenter
+    // so Offset(0, 1.0) == exact sheet height (1:1 finger tracking & true 230ms
+    // close speed instead of 3x full-screen height multiplier!).
     Widget sheet = Align(
       alignment: Alignment.bottomCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
-        child: surface,
+        child: SlideTransition(
+          position: _ensureSlideOffset(animation),
+          child: surface,
+        ),
       ),
     );
 
@@ -210,21 +344,9 @@ class _NutriVietFastSheetRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    // Pure GPU TransformLayer slide: 0 Dart rebuilds & 0 relayouts per frame!
-    final Animation<double> progress = _isDragging
-        ? animation
-        : (_curved ??= CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutQuart,
-            reverseCurve: Curves.easeInCubic,
-          ));
-    return SlideTransition(
-      position: Tween<Offset>(
-        begin: const Offset(0.0, 1.0),
-        end: Offset.zero,
-      ).animate(progress),
-      child: child,
-    );
+    // Transition is applied directly onto the sheet inside buildPage so its
+    // FractionalTranslation scales by sheet height, not full-screen height.
+    return child;
   }
 }
 
@@ -350,7 +472,7 @@ Future<T?> showNutriVietGlassDialog<T>({
   String? barrierLabel,
   bool useSafeArea = true,
   bool useRootNavigator = true,
-  Duration transitionDuration = const Duration(milliseconds: 160),
+  Duration transitionDuration = const Duration(milliseconds: 200),
 }) {
   final CapturedThemes themes = InheritedTheme.capture(
     from: context,

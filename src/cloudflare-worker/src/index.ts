@@ -142,10 +142,15 @@ app.get("/api/v1/foodon/category", async (c) => {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  const chs = (c.req.query("chronics") || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   const res = await eng.getCategoryConcepts(
     c.req.query("category") || "sugar",
     als,
-    Number(c.req.query("limit") || 20)
+    Number(c.req.query("limit") || 20),
+    chs
   );
   return c.json(res);
 });

@@ -48,6 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // Real data from Backend SQLite DB & FoodOn Hybrid Engine (or LocalGuestStore for Guest)
   List<Map<String, dynamic>> _allergens = [];
+  List<Map<String, dynamic>> _chronics = [];
   List<Map<String, dynamic>> _familyMembers = [];
 
   List<Map<String, dynamic>> _scans = [];
@@ -76,12 +77,17 @@ class _HomeScreenState extends State<HomeScreen> {
       isGuest ? 'nv_home_snapshot_v1_guest' : 'nv_home_snapshot_v1_u_$userId';
 
   String _allergenSignature() {
-    final codes = _allergens
+    final alCodes = _allergens
         .map((a) => (a['code'] ?? '').toString())
         .where((s) => s.isNotEmpty)
         .toList()
       ..sort();
-    return codes.join(',');
+    final chCodes = _chronics
+        .map((c) => (c['code'] ?? c['chronic_code'] ?? '').toString())
+        .where((s) => s.isNotEmpty)
+        .toList()
+      ..sort();
+    return '${alCodes.join(',')}|${chCodes.join(',')}';
   }
 
   Map<String, dynamic> get _activeUserMap {
@@ -186,6 +192,10 @@ class _HomeScreenState extends State<HomeScreen> {
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
+      final cachedChronics = (snap['chronics'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
       final cachedMembers = (snap['family_members'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
@@ -230,6 +240,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       setState(() {
         _allergens = cachedAllergens;
+        _chronics = cachedChronics;
         _familyMembers = cachedMembers;
         _scans = cachedScans;
         _monthlyScans = (snap['monthly_scans'] as num?)?.toInt() ?? 0;
@@ -248,6 +259,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final prefs = await SharedPreferences.getInstance();
       final payload = <String, dynamic>{
         'allergens': _allergens,
+        'chronics': _chronics,
         'family_members': _familyMembers,
         'scans': _scans.take(20).toList(),
         'monthly_scans': _monthlyScans,
@@ -368,6 +380,9 @@ class _HomeScreenState extends State<HomeScreen> {
       if (results[0]['success'] == true) {
         _allergens = List<Map<String, dynamic>>.from(results[0]['allergens'] ?? []);
       }
+      if (results[1]['success'] == true) {
+        _chronics = List<Map<String, dynamic>>.from(results[1]['chronics'] ?? []);
+      }
       if (results[2]['success'] == true) {
         _familyMembers = List<Map<String, dynamic>>.from(results[2]['members'] ?? []);
         final hasSelected = _familyMembers.any(
@@ -421,10 +436,15 @@ class _HomeScreenState extends State<HomeScreen> {
         .map((a) => (a['code'] ?? '').toString())
         .where((s) => s.isNotEmpty)
         .toList();
+    final chCodes = _chronics
+        .map((c) => (c['code'] ?? c['chronic_code'] ?? '').toString())
+        .where((s) => s.isNotEmpty)
+        .toList();
 
     final cached = ProfileService.peekCachedCategoryConcepts(
       category: category,
       allergens: alCodes,
+      chronics: chCodes,
       limit: 12,
     );
     if (cached != null) {
@@ -445,6 +465,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final res = await ProfileService.getCategoryConcepts(
       category: category,
       allergens: alCodes,
+      chronics: chCodes,
       lang: AppLocale.code,
       limit: 12,
     );

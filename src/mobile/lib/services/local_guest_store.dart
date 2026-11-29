@@ -169,21 +169,30 @@ class LocalGuestStore {
     int monthlyScans = 0;
     int monthlyWarnings = 0;
     int warningScans = 0;
-    for (final s in scans) {
+    final normalized = <Map<String, dynamic>>[];
+    for (final raw in scans) {
+      final s = Map<String, dynamic>.from(raw);
       final wc = (s['warning_count'] is int)
           ? s['warning_count'] as int
           : int.tryParse('${s['warning_count']}') ?? 0;
-      if (wc > 0 || s['risk_level'] == 'high') warningScans++;
+      final verdict = (s['verdict'] ?? 'GREEN').toString().toUpperCase();
+      // Self-heal legacy local Guest scans stamped "high" despite GREEN verdict
+      if (verdict == 'GREEN' && wc == 0 && s['risk_level'] == 'high') {
+        s['risk_level'] = 'safe';
+        s['risk_label_vi'] = 'An toàn';
+      }
+      if (wc > 0 || verdict == 'RED' || verdict == 'YELLOW') warningScans++;
       final created = (s['created_at'] ?? '').toString();
       if (created.startsWith(monthPrefix)) {
         monthlyScans++;
         monthlyWarnings += wc;
       }
+      normalized.add(s);
     }
     return {
       'success': true,
-      'scans': scans,
-      'total_scans': scans.length,
+      'scans': normalized,
+      'total_scans': normalized.length,
       'warning_scans': warningScans,
       'monthly_scans': monthlyScans,
       'monthly_warnings': monthlyWarnings,
