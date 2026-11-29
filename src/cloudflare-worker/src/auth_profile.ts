@@ -9,7 +9,13 @@ import {
   verifyPassword,
 } from "./crypto";
 import { isEmailProviderConfigured, sendPasswordResetOtpEmail, sendVerificationEmail } from "./email";
-import { D1FoodOnEngine, splitRawIngredients, type EvaluationOptions } from "./foodon";
+import {
+  computeEvaluationRisk,
+  D1FoodOnEngine,
+  isHighConcernConcept,
+  splitRawIngredients,
+  type EvaluationOptions,
+} from "./foodon";
 import type { Env, UserRow } from "./types";
 
 const HTML_VERIFIED_SUCCESS = `<!DOCTYPE html>
@@ -90,13 +96,35 @@ async function fetchUserScanSummary(db: D1Database, uid: number) {
     const copy: Record<string, unknown> = { ...r };
     const rawJson = String(copy.result_json ?? "{}");
     delete copy.result_json;
+    let evaluation: Record<string, unknown> = {};
     try {
-      copy.evaluation = JSON.parse(rawJson);
+      evaluation = JSON.parse(rawJson) as Record<string, unknown>;
     } catch {
-      copy.evaluation = {};
+      evaluation = {};
     }
+    copy.evaluation = evaluation;
+
+    // Self-heal legacy scan_history rows stamped "high" despite GREEN verdict
+    const verdict = String(copy.verdict ?? evaluation.verdict ?? "GREEN").toUpperCase();
+    if (verdict === "GREEN" && copy.risk_level === "high") {
+      const additives = Array.isArray(evaluation.detected_additives)
+        ? (evaluation.detected_additives as Array<Record<string, unknown>>)
+        : [];
+      const hasHighConcernAdditive = additives.some((a) =>
+        isHighConcernConcept(
+          Array.isArray(a.ecodes) ? (a.ecodes as string[]) : [],
+          String(a.label_en ?? a.title_en ?? "")
+        )
+      );
+      const fixed = computeEvaluationRisk({ verdict, hasHighConcernAdditive });
+      copy.risk_level = fixed.risk_level;
+      copy.risk_label_vi = fixed.risk_label_vi;
+      evaluation.risk_level = fixed.risk_level;
+      evaluation.risk_label_vi = fixed.risk_label_vi;
+    }
+
     const wc = Number(copy.warning_count ?? 0);
-    if (wc > 0 || copy.risk_level === "high") warningScans++;
+    if (wc > 0 || verdict === "RED" || verdict === "YELLOW") warningScans++;
     if (String(copy.created_at ?? "").startsWith(monthPrefix)) {
       monthlyScans++;
       monthlyWarnings += wc;
@@ -111,6 +139,59 @@ async function fetchUserScanSummary(db: D1Database, uid: number) {
     monthly_scans: monthlyScans,
     monthly_warnings: monthlyWarnings,
   };
+}
+
+async function reevaluateUserScanHistory(
+  appDb: D1Database,
+  foodonDb: D1Database,
+  uid: number,
+  overrideAllergens?: Array<Record<string, unknown>>,
+  overrideChronics?: string[]
+): Promise<void> {
+  const [alRes, chRes, scanRes, evalOpts] = await Promise.all([
+    overrideAllergens
+      ? Promise.resolve({ results: overrideAllergens })
+      : appDb
+          .prepare("SELECT allergen_code as code, allergen_name as name, severity FROM user_allergens WHERE user_id = ?")
+          .bind(uid)
+          .all<{ code: string; name: string; severity: string }>(),
+    overrideChronics
+      ? Promise.resolve({ results: overrideChronics.map((chronic_code) => ({ chronic_code })) })
+      : appDb
+          .prepare("SELECT chronic_code FROM user_chronics WHERE user_id = ?")
+          .bind(uid)
+          .all<{ chronic_code: string }>(),
+    appDb
+      .prepare("SELECT id, raw_text FROM scan_history WHERE user_id = ? ORDER BY id DESC LIMIT 25")
+      .bind(uid)
+      .all<{ id: number; raw_text: string }>(),
+    fetchUserEvalOptions(appDb, uid),
+  ]);
+  if (scanRes.results.length === 0) return;
+
+  const userAls = alRes.results;
+  const userChs = chRes.results.map((r) => r.chronic_code);
+  const eng = new D1FoodOnEngine(foodonDb);
+  const updStmts: D1PreparedStatement[] = [];
+  for (const srow of scanRes.results) {
+    const toks = splitRawIngredients(srow.raw_text || "");
+    const ev = await eng.evaluatePackagingLabel(toks, userAls, userChs, evalOpts);
+    updStmts.push(
+      appDb
+        .prepare(
+          "UPDATE scan_history SET verdict = ?, risk_level = ?, risk_label_vi = ?, warning_count = ?, result_json = ? WHERE id = ?"
+        )
+        .bind(
+          String(ev.verdict),
+          String(ev.risk_level),
+          String(ev.risk_label_vi),
+          Number(ev.warning_count),
+          JSON.stringify(ev),
+          srow.id
+        )
+    );
+  }
+  if (updStmts.length > 0) await appDb.batch(updStmts);
 }
 
 export async function issueSessionToken(db: D1Database, userId: number): Promise<string> {
@@ -559,37 +640,7 @@ export function registerAuthAndProfileRoutes(app: Hono<{ Bindings: Env }>) {
     await c.env.APP_DB.batch(stmts);
 
     // Re-evaluate existing scan_history rows so previous labels immediately reflect new allergy profile & settings
-    const [chRes, scanRes, evalOpts] = await Promise.all([
-      c.env.APP_DB.prepare("SELECT chronic_code FROM user_chronics WHERE user_id = ?")
-        .bind(uid)
-        .all<{ chronic_code: string }>(),
-      c.env.APP_DB.prepare("SELECT id, raw_text FROM scan_history WHERE user_id = ? ORDER BY id DESC LIMIT 25")
-        .bind(uid)
-        .all<{ id: number; raw_text: string }>(),
-      fetchUserEvalOptions(c.env.APP_DB, uid),
-    ]);
-    const userChs = chRes.results.map((r) => r.chronic_code);
-    if (scanRes.results.length > 0) {
-      const eng = new D1FoodOnEngine(c.env.FOODON_DB);
-      const updStmts: D1PreparedStatement[] = [];
-      for (const srow of scanRes.results) {
-        const toks = splitRawIngredients(srow.raw_text || "");
-        const ev = await eng.evaluatePackagingLabel(toks, normalizedAls, userChs, evalOpts);
-        updStmts.push(
-          c.env.APP_DB.prepare(
-            "UPDATE scan_history SET verdict = ?, risk_level = ?, risk_label_vi = ?, warning_count = ?, result_json = ? WHERE id = ?"
-          ).bind(
-            String(ev.verdict),
-            String(ev.risk_level),
-            String(ev.risk_label_vi),
-            Number(ev.warning_count),
-            JSON.stringify(ev),
-            srow.id
-          )
-        );
-      }
-      if (updStmts.length > 0) await c.env.APP_DB.batch(updStmts);
-    }
+    await reevaluateUserScanHistory(c.env.APP_DB, c.env.FOODON_DB, uid, normalizedAls);
 
     return c.json({ success: true, message: "Đã lưu hồ sơ dị ứng thành công." });
   });
@@ -619,6 +670,7 @@ export function registerAuthAndProfileRoutes(app: Hono<{ Bindings: Env }>) {
     const stmts: D1PreparedStatement[] = [
       c.env.APP_DB.prepare("DELETE FROM user_chronics WHERE user_id = ?").bind(uid),
     ];
+    const normalizedChs: string[] = [];
     for (const item of chList) {
       let code = "";
       let name = "";
@@ -631,6 +683,7 @@ export function registerAuthAndProfileRoutes(app: Hono<{ Bindings: Env }>) {
         name = code;
       }
       if (code) {
+        normalizedChs.push(code);
         stmts.push(
           c.env.APP_DB.prepare(
             "INSERT INTO user_chronics (user_id, chronic_code, chronic_name, updated_at) VALUES (?, ?, ?, ?)"
@@ -639,6 +692,7 @@ export function registerAuthAndProfileRoutes(app: Hono<{ Bindings: Env }>) {
       }
     }
     await c.env.APP_DB.batch(stmts);
+    await reevaluateUserScanHistory(c.env.APP_DB, c.env.FOODON_DB, uid, undefined, normalizedChs);
 
     return c.json({ success: true, message: "Đã lưu tình trạng sức khỏe thành công." });
   });
