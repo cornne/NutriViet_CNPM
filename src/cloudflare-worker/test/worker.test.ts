@@ -660,8 +660,9 @@ Bột mì (48%), sữa bột nguyên kem (6%), chất nhũ hóa (INS 322(i) / E3
       computeConceptRisk(msg, { userChronics: new Set(["hypertension"]) }).risk_level
     ).toBe("high");
 
-    // 5. EFSA/FDA high-concern synthetic additives (Tartrazine E102, Saccharin E954, Borax E285) -> always HIGH
+    // 5. EFSA/FDA high-concern synthetic additives & trans fats -> always HIGH
     expect(isHighConcernConcept(["E102", "INS102"], "Tartrazine")).toBe(true);
+    expect(isHighConcernConcept([], "partly hydrogenated oil")).toBe(true);
     expect(isHighConcernConcept(["E330"], "Citric Acid")).toBe(false);
     expect(
       computeConceptRisk({
@@ -674,6 +675,44 @@ Bột mì (48%), sữa bột nguyên kem (6%), chất nhũ hóa (INS 322(i) / E3
         ecodes: ["E954", "INS954"],
       }).risk_level
     ).toBe("high");
+
+    // 6. Zero-sodium mineral salt substitutes (E508/E170) & zero-GI natural sweeteners (E960/E968) -> SAFE
+    expect(
+      computeConceptRisk(
+        {
+          curie: "CHEBI:32588",
+          label_en: "potassium chloride",
+          food_type: "chemical,nutrient",
+          parent_curie: "CHEBI:24866",
+          allergens: [],
+          chronics: ["hypertension"],
+          ecodes: ["E508", "INS508"],
+        },
+        { userChronics: new Set(["hypertension"]) }
+      ).risk_level
+    ).toBe("safe");
+    expect(
+      computeConceptRisk({
+        curie: "CHEBI:17113",
+        label_en: "erythritol",
+        food_type: "chemical,nutrient",
+        parent_curie: "",
+        allergens: [],
+        chronics: [],
+        ecodes: ["E968", "INS968"],
+      }).risk_level
+    ).toBe("safe");
+    expect(
+      computeConceptRisk({
+        curie: "FOODON:03301826",
+        label_en: "olive oil",
+        food_type: "lipid",
+        parent_curie: "",
+        allergens: [],
+        chronics: [],
+        ecodes: [],
+      }).risk_level
+    ).toBe("safe");
   });
 
   it("computeEvaluationRisk aligns product risk_level with personalized verdict instead of forcing GREEN labels to high", () => {
