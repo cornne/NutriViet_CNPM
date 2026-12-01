@@ -78,7 +78,7 @@ export const CAUTION_ECODES = new Set([
   "e471", "e472a", "e472b", "e472c", "e472e", "e475", "e476", "e481", "e482",
   "e512", "e520", "e521", "e522", "e523", "e551", "e554", "e555", "e556", "e559",
   "e620", "e621", "e622", "e623", "e624", "e625", "e627", "e631", "e635",
-  "e905", "e950", "e955", "e965", "e967", "e968",
+  "e905", "e950", "e955", "e965", "e967",
 ]);
 
 export const SAFE_GRAS_ECODES = new Set([
@@ -91,15 +91,57 @@ export const SAFE_GRAS_ECODES = new Set([
   "e300", "e301", "e302", "e304", "e306", "e307", "e308", "e309",
   "e322", "e325", "e326", "e327", "e330", "e331", "e332", "e333",
   "e334", "e335", "e336", "e337", "e375",
-  // Natural plant gums, pectin, cellulose, leavening, inert gases
+  // Natural plant gums, pectin, cellulose, leavening, zero-GI natural sweeteners, inert gases
   "e400", "e401", "e402", "e403", "e404", "e406",
   "e410", "e412", "e414", "e415", "e440", "e460",
   "e500", "e501", "e503", "e504", "e508", "e509", "e516",
-  "e901", "e941", "e942", "e948", "e960",
+  "e901", "e941", "e942", "e948", "e960", "e968",
 ]);
 
+// Non-sodium mineral salts (potassium/calcium) mis-tagged as hypertension via generic "salt" ontology ancestor
+const NON_SODIUM_MINERAL_ECODES = new Set(["e508", "e170", "e509", "e516"]);
+
+// Curated 3-tier Home category showcase (safe alternatives + moderate triggers + high-concern hazards)
+export const HOME_CATEGORY_CURATED_CURIES: Record<string, string[]> = {
+  sugar: [
+    "FOODON:03414456", // Steviol Glycosides (E960) -> safe
+    "FOODON:03420108", // Sugar -> low (high if diabetes)
+    "CHEBI:17113",     // Erythritol (E968) -> safe
+    "CHEBI:17992",     // Sucrose -> low (high if diabetes)
+    "CHEBI:32111",     // Saccharin (E954) -> high
+    "CHEBI:2877",      // Aspartame (E951) -> high
+    "FOODON:03303225", // Syrup -> low
+    "CHEBI:17309",     // Pectin (E440) -> safe
+  ],
+  salt: [
+    "CHEBI:32588",     // Potassium Chloride (E508) -> safe (zero-sodium salt substitute)
+    "FOODON:03309954", // Table Salt -> low (high if hypertension)
+    "CHEBI:3311",      // Calcium Carbonate (E170) -> safe (zero-sodium mineral)
+    "CHEBI:64220",     // Monosodium Glutamate (E621) -> low (high if hypertension/gout)
+    "CHEBI:78870",     // Sodium Nitrite (E250) -> high
+    "CHEBI:86222",     // Borax (E285) -> high
+    "CHEBI:26710",     // Sodium Chloride -> low
+    "CHEBI:30769",     // Citric Acid (E330) -> safe
+  ],
+  fat: [
+    "FOODON:03301826", // Olive Oil -> safe
+    "CHEBI:25681",     // Omega-3 Fatty Acid -> safe
+    "FOODON:03310232", // Palm Oil -> low (high if cholesterol)
+    "FOODON:02010033", // Animal Fat -> low (high if cholesterol)
+    "FOODON:00002859", // Partly Hydrogenated Oil -> high (trans fat)
+    "FOODON:03000470", // Shortening (Partially Hydrogenated) -> high (trans fat)
+    "FOODON:03311438", // Avocado Oil -> safe
+    "CHEBI:25413",     // Monounsaturated Fatty Acid -> safe
+    "FOODON:03302051", // Lard -> low
+    "CHEBI:16113",     // Cholesterol -> low
+  ],
+};
+
+// Hypoallergenic staple foods (naturally free of all Big-8 allergens) for unconfigured Allergens tab
+const HYPOALLERGENIC_SAFE_CURIES = ["FOODON:00002207", "FOODON:00003787"];
+
 const HIGH_CONCERN_LABEL_RE =
-  /\b(trans[\s-]?fat|partially hydrogenated|borax|boric acid|potassium bromate|sodium nitrite|potassium nitrite|sodium nitrate|tartrazine|sunset yellow|allura red|ponceau 4r|erythrosin|aspartame|saccharin|cyclamate|butylated hydroxyanisole|butylated hydroxytoluene|titanium dioxide|azodicarbonamide)\b/i;
+  /\b(trans[\s-]?fat|part(?:ial)?ly hydrogenated|borax|boric acid|potassium bromate|sodium nitrite|potassium nitrite|sodium nitrate|tartrazine|sunset yellow|allura red|ponceau 4r|erythrosin|aspartame|saccharin|cyclamate|butylated hydroxyanisole|butylated hydroxytoluene|titanium dioxide|azodicarbonamide)\b/i;
 
 const ADDITIVE_PARENT_CURIES = new Set([
   "FOODON:03412972",
@@ -206,7 +248,13 @@ export function computeConceptRisk(
   }
 
   // 3. Personal chronic condition trigger -> HIGH (personalized advisory on concept cards)
-  if (userChs && userChs.size > 0 && chs.some((c) => userChs.has(c))) {
+  // Exclude non-sodium potassium/calcium mineral salts (E508/E170) from hypertension triggers.
+  const isNonSodiumMineral =
+    normEcodes.length > 0 && normEcodes.every((e) => NON_SODIUM_MINERAL_ECODES.has(e));
+  const effectiveChs = isNonSodiumMineral
+    ? chs.filter((c) => c !== "hypertension")
+    : chs;
+  if (userChs && userChs.size > 0 && effectiveChs.some((c) => userChs.has(c))) {
     return RISK_HIGH;
   }
 
@@ -221,8 +269,7 @@ export function computeConceptRisk(
   }
   if (
     normEcodes.length > 0 &&
-    normEcodes.every((e) => SAFE_GRAS_ECODES.has(e)) &&
-    chs.length === 0
+    normEcodes.every((e) => SAFE_GRAS_ECODES.has(e))
   ) {
     return RISK_SAFE;
   }
@@ -239,7 +286,7 @@ export function computeConceptRisk(
     normEcodes.some((e) => CAUTION_ECODES.has(e)) ||
     isAdditiveOrChemical ||
     als.length > 0 ||
-    chs.length > 0
+    effectiveChs.length > 0
   ) {
     return RISK_LOW;
   }
@@ -1670,7 +1717,10 @@ export class D1FoodOnEngine {
 
     if (chronicMap[cat]) {
       const targetCh = chronicMap[cat];
-      const roots = FOODON_CHRONIC_ROOTS[targetCh] ?? [];
+      const roots = [
+        ...(HOME_CATEGORY_CURATED_CURIES[cat] ?? []),
+        ...(FOODON_CHRONIC_ROOTS[targetCh] ?? []),
+      ];
       await this.getConceptsBatch(roots);
       for (const c of roots) {
         if (this.conceptCache.get(c) && !seen.has(c)) {
@@ -1693,11 +1743,24 @@ export class D1FoodOnEngine {
         }
       }
     } else {
-      let activeAls = (userAllergens || []).filter((a) => Boolean(FOODON_ALLERGEN_ROOTS[a]));
-      if (activeAls.length === 0) activeAls = Object.keys(FOODON_ALLERGEN_ROOTS);
+      const configuredAls = (userAllergens || []).filter((a) => Boolean(FOODON_ALLERGEN_ROOTS[a]));
+      const activeAls = configuredAls.length > 0 ? configuredAls : Object.keys(FOODON_ALLERGEN_ROOTS);
       const repCuries = activeAls.map((a) => ALLERGEN_REPRESENTATIVE_CURIES[a]).filter(Boolean);
-      await this.getConceptsBatch(repCuries);
-      for (const c of repCuries) {
+      const orderedCuries: string[] = [];
+      if (configuredAls.length === 0) {
+        // Interleave naturally allergen-free staples so unconfigured users see Safe alongside common allergens
+        let safeIdx = 0;
+        for (let i = 0; i < repCuries.length; i++) {
+          orderedCuries.push(repCuries[i]);
+          if ((i === 1 || i === 3) && safeIdx < HYPOALLERGENIC_SAFE_CURIES.length) {
+            orderedCuries.push(HYPOALLERGENIC_SAFE_CURIES[safeIdx++]);
+          }
+        }
+      } else {
+        orderedCuries.push(...repCuries);
+      }
+      await this.getConceptsBatch(orderedCuries);
+      for (const c of orderedCuries) {
         if (this.conceptCache.get(c) && !seen.has(c)) {
           seen.add(c);
           items.push(await this.buildConceptCard(c, "", riskCtx));
