@@ -13,6 +13,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import android.view.MotionEvent
+import android.view.WindowInsets
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterShellArgs
@@ -25,10 +27,76 @@ import kotlin.math.max
 class MainActivity : FlutterActivity() {
     private val imageExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var suppressingBottomGesture = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestHighestRefreshRate()
+    }
+
+    /**
+     * Suppresses touch sequences originating inside Android's mandatory bottom
+     * system gesture strip (Gesture Navigation Home/Recents pill) so swiping up
+     * to leave or switch apps never scrolls lists or taps UI behind the edge
+     * during the 40-80ms window before SystemUI cancels the pointer.
+     *
+     * Strictly gated to Gesture Navigation (`tappableElement.bottom == 0`) with
+     * the software keyboard closed, so 3-button nav and IME input are unaffected.
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val zonePx = bottomSystemGestureZonePx()
+                val viewHeight = window?.decorView?.height ?: 0
+                if (zonePx > 0 && viewHeight > 0 && ev.y >= (viewHeight - zonePx)) {
+                    suppressingBottomGesture = true
+                    return true
+                }
+                suppressingBottomGesture = false
+            }
+            MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_POINTER_DOWN,
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (suppressingBottomGesture) {
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> {
+                if (suppressingBottomGesture) {
+                    suppressingBottomGesture = false
+                    return true
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun bottomSystemGestureZonePx(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        val insets = window?.decorView?.rootWindowInsets ?: return 0
+        val density = resources.displayMetrics.density
+        val maxZonePx = (MAX_BOTTOM_GESTURE_ZONE_DP * density).toInt()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (insets.isVisible(WindowInsets.Type.ime())) return 0
+            val tappableBottom = insets.getInsets(WindowInsets.Type.tappableElement()).bottom
+            if (tappableBottom > 0) return 0 // 3-button navigation bar
+            val mandatoryBottom = insets.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom
+            val navBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            val zone = max(mandatoryBottom, navBottom)
+            return zone.coerceIn(0, maxZonePx)
+        }
+
+        @Suppress("DEPRECATION")
+        val tappableBottom = insets.tappableElementInsets.bottom
+        if (tappableBottom > 0) return 0
+        @Suppress("DEPRECATION")
+        val sysBottom = insets.systemWindowInsetBottom
+        if (sysBottom > (72f * density).toInt()) return 0 // Likely IME open on API 29
+        @Suppress("DEPRECATION")
+        val mandatoryBottom = insets.mandatorySystemGestureInsets.bottom
+        return max(mandatoryBottom, sysBottom).coerceIn(0, maxZonePx)
     }
 
     override fun onAttachedToWindow() {
@@ -343,5 +411,7 @@ class MainActivity : FlutterActivity() {
         const val LOW_MEM_THRESHOLD_BYTES = 2252L shl 20
         // PackageManager.FEATURE_VULKAN_HARDWARE_VERSION 1.1.0 == 0x401000
         const val VULKAN_1_1_VERSION = 0x401000
+        // Hard safety ceiling so misbehaving OEM insets can never block main UI
+        const val MAX_BOTTOM_GESTURE_ZONE_DP = 56f
     }
 }
