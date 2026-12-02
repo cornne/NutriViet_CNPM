@@ -353,8 +353,73 @@ export function normalizeEnKey(text: string): string {
     .trim();
 }
 
+const SUBSCRIPT_MAP: Record<string, string> = {
+  "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄",
+  "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+  "+": "₊", "-": "₋",
+};
+const SUPERSCRIPT_MAP: Record<string, string> = {
+  "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+  "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+  "+": "⁺", "-": "⁻",
+};
+
+const HTML_ENTITY_MAP: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": "\"",
+  "&#39;": "'",
+  "&apos;": "'",
+  "&nbsp;": " ",
+  "&alpha;": "α",
+  "&beta;": "β",
+  "&gamma;": "γ",
+  "&delta;": "δ",
+  "&omega;": "ω",
+};
+
+/**
+ * Strips inline ChEBI/FoodOn HTML formatting tags (`<i>`, `<em>`, `<small>`,
+ * `<sub>`, `<sup>`, `<a ...>`) into clean plain text while converting simple
+ * numeric chemical formulas (`CO<small><sub>2</sub></small>` -> `CO₂`) and
+ * preserving real mathematical comparisons like `< 1%` or `1<->2`.
+ */
+export function sanitizeOntologyText(input: string): string {
+  if (!input) return "";
+  let s = input
+    // Convert numeric/charge chemical subscripts & superscripts before stripping wrapper tags
+    .replace(/<sub\b[^>]*>([0-9+-]+)<\/sub>/gi, (_, inner: string) =>
+      inner.split("").map((ch) => SUBSCRIPT_MAP[ch] ?? ch).join("")
+    )
+    .replace(/<sup\b[^>]*>([0-9+-]+)<\/sup>/gi, (_, inner: string) =>
+      inner.split("").map((ch) => SUPERSCRIPT_MAP[ch] ?? ch).join("")
+    )
+    // Strip known HTML markup tags only (keeps "< 1%", "1<->2", etc.)
+    .replace(/<\/?(?:i|em|b|strong|small|sub|sup|span|p|br|a|code|u|s|font)(?:\s+[^>]*)?\s*\/?>/gi, "")
+    // Strip OBO inline emphasis asterisks like *SUCROSE*
+    .replace(/\*([A-Za-z0-9][^*\n]{0,40})\*/g, "$1")
+    // Decode common HTML entities
+    .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp|alpha|beta|gamma|delta|omega);/gi, (ent) =>
+      HTML_ENTITY_MAP[ent.toLowerCase()] ?? ent
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  return s;
+}
+
+function sanitizeSynonymList(terms: string[]): string[] {
+  return terms
+    .filter((t) => Boolean(t) && !/^<https?:\/\//i.test(t.trim()))
+    .map((t) => sanitizeOntologyText(t))
+    .filter(Boolean);
+}
+
 export function formatCleanEnglishTitle(curie: string, labelEn: string): string {
-  const raw = (labelEn || curie).replace(/\//g, " / ").replace(/\s*\(ec\)\s*/gi, "").trim();
+  const raw = sanitizeOntologyText(labelEn || curie)
+    .replace(/\//g, " / ")
+    .replace(/\s*\(ec\)\s*/gi, "")
+    .trim();
   if (!raw) return curie;
   const words = raw.split(" ").filter(Boolean);
   const out: string[] = [];
@@ -988,7 +1053,7 @@ export class D1FoodOnEngine {
     });
 
     const descParts: string[] = [];
-    const cleanDef = (info.definition_en || "").trim();
+    const cleanDef = sanitizeOntologyText(info.definition_en || "");
     if (cleanDef) descParts.push(cleanDef.endsWith(".") ? cleanDef : `${cleanDef}.`);
     const parentNames = enrichedLineage
       .slice(1, 3)
@@ -1001,7 +1066,8 @@ export class D1FoodOnEngine {
     if (chs.length > 0) descParts.push(`Health advisory: ${chs.map(formatCodeLabelEn).join(", ")}.`);
     const descEn = descParts.join(" ");
 
-    const cleanEn = (enTerms.length ? enTerms : [info.label_en])
+    const rawTerms = sanitizeSynonymList(enTerms);
+    const cleanEn = (rawTerms.length ? rawTerms : [sanitizeOntologyText(info.label_en)])
       .slice(0, 8)
       .filter(Boolean)
       .map((t) => formatCleanEnglishTitle("", t));
@@ -1014,7 +1080,7 @@ export class D1FoodOnEngine {
       title_en: titleEn,
       label_en: titleEn,
       label_vi: titleEn,
-      definition_en: info.definition_en,
+      definition_en: cleanDef,
       terms_vi: [],
       terms_en: cleanEn,
       description: descEn,
@@ -1809,10 +1875,10 @@ export class D1FoodOnEngine {
       const lineageNodes = await this.getLineage(cid, 4);
       results.push({
         curie: cid,
-        label_en: info.label_en,
-        definition_en: info.definition_en,
+        label_en: sanitizeOntologyText(info.label_en),
+        definition_en: sanitizeOntologyText(info.definition_en || ""),
         terms_vi: [],
-        terms_en: synsMap.get(cid) ?? [],
+        terms_en: sanitizeSynonymList(synsMap.get(cid) ?? []),
         food_type: info.food_type,
         allergens: splitCsv(info.allergen_codes),
         chronics: splitCsv(info.chronic_codes),
@@ -2128,15 +2194,15 @@ export class D1FoodOnEngine {
     const synsMap = await this.getSynonymsBatch([info.curie], 12);
     return {
       id: info.curie,
-      label: info.label_en || info.curie,
+      label: sanitizeOntologyText(info.label_en || info.curie),
       parent_id: info.parent_curie || "",
-      parent_label: info.parent_label_en || "",
-      definition: info.definition_en || "",
+      parent_label: sanitizeOntologyText(info.parent_label_en || ""),
+      definition: sanitizeOntologyText(info.definition_en || ""),
       food_type: info.food_type || "",
       allergens: splitCsv(info.allergen_codes),
       chronics: splitCsv(info.chronic_codes),
       ecodes: splitCsv(info.ecodes).map((e) => e.toUpperCase()),
-      synonyms: synsMap.get(info.curie) ?? [],
+      synonyms: sanitizeSynonymList(synsMap.get(info.curie) ?? []),
       child_count: Number(info.child_count ?? 0),
       role,
       depth,
