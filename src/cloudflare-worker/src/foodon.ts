@@ -483,22 +483,201 @@ const TRACE_CLAUSE_RE =
   /\b(?:may\s+contain|traces?\s+of|trace\s+amounts?|processed\s+in\s+a\s+facility|manufactured\s+(?:in\s+a\s+facility|on\s+(?:shared\s+)?equipment)|shared\s+(?:equipment|lines?|facility)|cross[- ]?contact|cross[- ]?contamination|produced\s+on\s+a\s+line|co\s+the\s+chua|co\s+chua\s+vet|dau\s+vet|vet\s+cua|san\s+xuat\s+tren\s+(?:cung\s+)?day\s+chuyen|day\s+chuyen\s+co\s+su\s+dung|cung\s+day\s+chuyen|nha\s+may\s+co\s+su\s+dung|che\s+bien\s+cung\s+thiet\s+bi)\b/i;
 
 const DIRECT_ALLERGEN_WORDS: Record<string, string[]> = {
-  milk: ["milk", "dairy", "butter", "cheese", "cream", "yogurt", "yoghurt", "buttermilk"],
-  peanuts: ["peanut", "groundnut", "arachis"],
-  soy: ["soy", "soya", "soybean"],
-  eggs: ["egg"],
+  milk: ["milk", "dairy", "butter", "cheese", "cream", "yogurt", "yoghurt", "buttermilk", "sua", "pho mai", "phomat", "bo sua", "kem sua"],
+  peanuts: ["peanut", "groundnut", "arachis", "dau phong", "hat lac", "lac rang", "dau lac"],
+  soy: ["soy", "soya", "soybean", "dau nanh", "dau tuong", "nuoc tuong", "xi dau"],
+  eggs: ["egg", "trung"],
   seafood: [
     "fish", "seafood", "shrimp", "prawn", "crab", "lobster", "shellfish", "squid",
     "octopus", "clam", "oyster", "mussel", "scallop", "salmon", "tuna", "mackerel",
     "sardine", "anchovy", "cod", "tilapia", "catfish", "hake", "pollock", "krill",
+    "tom", "cua", "ghe", "muc", "bach tuoc", "hau", "ngheu", "so diep", "nuoc mam",
+    "hai san", "ca com", "ca ngu", "ca hoi", "ca thu", "ca basa", "bot ca", "dau ca",
   ],
-  gluten: ["gluten", "wheat", "barley", "rye", "oat", "flour"],
+  gluten: ["gluten", "wheat", "barley", "rye", "oat", "flour", "bot mi", "lua mi", "lua mach", "yen mach", "mach nha"],
   tree_nuts: [
     "nut", "almond", "walnut", "cashew", "hazelnut", "pecan", "pistachio",
     "macadamia", "chestnut", "pine nut", "brazil nut",
+    "hanh nhan", "hat dieu", "oc cho", "hat de", "hat phi", "macca", "mac ca",
   ],
-  sesame: ["sesame"],
+  sesame: ["sesame", "hat me", "me trang", "me den", "dau me", "vung"],
 };
+
+// Vietnamese dairy derivative phrases that include "sua" but are derivatives, not whole dairy
+const VI_MILK_DERIVATIVE_RE = /\b(?:dam\s+vang\s+sua|vang\s+sua|duong\s+sua|dam\s+sua|casein|caseinate|whey|lactose)\b/i;
+
+// Ordered longest-phrase-first Vietnamese packaging ingredient -> canonical English FoodOn term bridge.
+// Plant milks/butters appear before generic dairy words so "sua dau nanh" / "nuoc cot dua" / "bo ca cao"
+// never false-trigger milk allergy.
+const VI_FOODON_PHRASES: ReadonlyArray<readonly [string, string]> = [
+  // Plant-based milk & butter guards (must precede "sua" / "bo")
+  ["sua dau nanh", "soy milk"],
+  ["sua hat hanh nhan", "almond milk"],
+  ["sua hanh nhan", "almond milk"],
+  ["sua yen mach", "oat milk"],
+  ["nuoc cot dua", "coconut milk"],
+  ["sua dua", "coconut milk"],
+  ["sua gao", "rice milk"],
+  ["bo dau phong", "peanut butter"],
+  ["bo lac", "peanut butter"],
+  ["bo hanh nhan", "almond butter"],
+  ["bo ca cao", "cocoa butter"],
+  ["bo cacao", "cocoa butter"],
+  ["bo thuc vat", "margarine"],
+  // Non-fish "ca ..." false-positive guards (consume span before any seafood match)
+  ["ca phe", "coffee"],
+  ["ca chua", "tomato"],
+  ["ca rot", "carrot"],
+  ["ca cao", "cocoa"],
+  ["ca tim", "eggplant"],
+  // Milk & dairy (direct + derivatives)
+  ["sua bot nguyen kem", "milk powder"],
+  ["sua bot tach kem", "milk powder"],
+  ["sua bot tach beo", "milk powder"],
+  ["sua bot gay", "milk powder"],
+  ["bot sua nguyen kem", "milk powder"],
+  ["sua bot", "milk powder"],
+  ["bot sua", "milk powder"],
+  ["dam vang sua", "whey"],
+  ["bot vang sua", "whey"],
+  ["vang sua", "whey"],
+  ["duong sua", "lactose"],
+  ["dam sua", "casein"],
+  ["chat beo sua", "butter"],
+  ["sua dac co duong", "condensed milk"],
+  ["sua dac", "condensed milk"],
+  ["sua tuoi", "cow milk"],
+  ["sua bo", "cow milk"],
+  ["sua chua", "yogurt"],
+  ["pho mai", "cheese"],
+  ["phomat", "cheese"],
+  ["kem sua", "cream"],
+  ["bo sua", "butter"],
+  // Peanuts
+  ["dau phong rang", "peanut"],
+  ["dau phong", "peanut"],
+  ["hat lac", "peanut"],
+  ["lac rang", "peanut"],
+  ["dau lac", "peanut"],
+  // Soy
+  ["dam dau nanh", "soybean"],
+  ["bot dau nanh", "soybean"],
+  ["hat dau nanh", "soybean"],
+  ["dau nanh", "soybean"],
+  ["dau tuong", "soybean"],
+  ["nuoc tuong", "soy sauce"],
+  ["xi dau", "soy sauce"],
+  // Eggs
+  ["long do trung", "chicken egg"],
+  ["long trang trung", "chicken egg"],
+  ["bot trung", "chicken egg"],
+  ["trung ga", "chicken egg"],
+  ["trung vit", "egg"],
+  // Seafood & fish
+  ["nuoc mam cot", "fish sauce"],
+  ["nuoc mam", "fish sauce"],
+  ["chiet xuat tom", "shrimp"],
+  ["tom kho", "shrimp"],
+  ["bot tom", "shrimp"],
+  ["thit tom", "shrimp"],
+  ["tom", "shrimp"],
+  ["cua bien", "crab"],
+  ["thit cua", "crab"],
+  ["bach tuoc", "octopus"],
+  ["muc kho", "squid"],
+  ["thit muc", "squid"],
+  ["dau ca", "fish oil"],
+  ["bot ca", "fish"],
+  ["ca com", "anchovy"],
+  ["ca ngu", "tuna"],
+  ["ca hoi", "salmon"],
+  ["ca thu", "mackerel"],
+  ["ca basa", "catfish"],
+  ["hai san", "seafood"],
+  ["hau bien", "oyster"],
+  ["so diep", "scallop"],
+  ["ngheu", "clam"],
+  // Gluten / cereal grains
+  ["lua mach den", "rye"],
+  ["bot mi", "wheat flour"],
+  ["lua mi", "wheat"],
+  ["lua mach", "barley"],
+  ["mach nha", "barley"],
+  ["yen mach", "oat"],
+  // Tree nuts
+  ["hat hanh nhan", "almond"],
+  ["hanh nhan", "almond"],
+  ["hat dieu", "cashew"],
+  ["qua oc cho", "walnut"],
+  ["hat oc cho", "walnut"],
+  ["oc cho", "walnut"],
+  ["hat de cuoi", "pistachio"],
+  ["hat phi", "hazelnut"],
+  ["hat mac ca", "macadamia"],
+  ["mac ca", "macadamia"],
+  ["macca", "macadamia"],
+  // Sesame
+  ["me trang", "sesame seed"],
+  ["me den", "sesame seed"],
+  ["hat me", "sesame seed"],
+  ["dau me", "sesame oil"],
+  ["hat vung", "sesame seed"],
+  ["vung", "sesame seed"],
+  // Chronic dietary triggers (sugar / salt / fat)
+  ["duong tinh luyen", "sugar"],
+  ["duong kinh", "sugar"],
+  ["duong mia", "sugar"],
+  ["duong cat", "sugar"],
+  ["siro bap", "syrup"],
+  ["siro ngo", "syrup"],
+  ["siro duong", "syrup"],
+  ["mat ong", "honey"],
+  ["muoi i ot", "table salt"],
+  ["muoi iot", "table salt"],
+  ["muoi an", "table salt"],
+  ["muoi bien", "table salt"],
+  ["muoi tinh", "table salt"],
+  ["bot ngot", "monosodium glutamate"],
+  ["mi chinh", "monosodium glutamate"],
+  ["dau co tinh luyen", "palm oil"],
+  ["dau co", "palm oil"],
+  ["mo heo", "lard"],
+  ["mo lon", "lard"],
+  ["mo dong vat", "animal fat"],
+  ["dau hydro hoa", "partly hydrogenated oil"],
+  // Single-word fallbacks (checked only after all compound guards above)
+  ["sua", "cow milk"],
+  ["trung", "chicken egg"],
+  ["duong", "sugar"],
+  ["muoi", "table salt"],
+];
+
+const NON_SOY_LECITHIN_RE = /\b(?:sunflower|rapeseed|canola|huong\s+duong|cai\s+dau)\b/i;
+
+export function extractViBridgeEnTerms(rawToken: string): Array<{ viPhrase: string; enTerm: string }> {
+  const folded = removeAccents((rawToken || "").toLowerCase())
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!folded) return [];
+
+  const hits: Array<{ viPhrase: string; enTerm: string }> = [];
+  const seenEn = new Set<string>();
+  let remaining = ` ${folded} `;
+
+  for (const [viPhrase, enTerm] of VI_FOODON_PHRASES) {
+    const needle = ` ${viPhrase} `;
+    if (remaining.includes(needle)) {
+      if (!seenEn.has(enTerm)) {
+        seenEn.add(enTerm);
+        hits.push({ viPhrase, enTerm });
+      }
+      // Consume matched span so shorter substrings (e.g. "sua" inside "sua dau nanh") never double-fire
+      remaining = remaining.split(needle).join(" | ");
+    }
+  }
+  return hits;
+}
 
 export interface EvaluationOptions {
   scanDerivatives?: boolean;
@@ -516,12 +695,17 @@ export function isDirectAllergenMatch(
   token: string,
   primaryMatch: Record<string, unknown>
 ): boolean {
+  const foldedVi = removeAccents((token || "").toLowerCase()).replace(/\s+/g, " ").trim();
+  if (allergenCode === "milk" && VI_MILK_DERIVATIVE_RE.test(foldedVi)) {
+    return false;
+  }
   const normTok = normalizeEnKey(repairOcrWordHomoglyphs(token));
+  const normFolded = normalizeEnKey(foldedVi);
   const words = DIRECT_ALLERGEN_WORDS[allergenCode];
   if (words && words.length > 0) {
     for (const w of words) {
       const re = new RegExp(`\\b${w.replace(/\s+/g, "\\s+")}s?\\b`, "i");
-      if (re.test(normTok)) return true;
+      if (re.test(normTok) || re.test(normFolded)) return true;
     }
   }
   const mType = String(primaryMatch.match_type ?? "");
@@ -1053,14 +1237,25 @@ export class D1FoodOnEngine {
     if (mainNoParen.trim() !== stripped.trim()) subParts.unshift(mainNoParen);
 
     const lowFull = cleanToken.toLowerCase();
-    const isGlutenFree = lowFull.includes("gluten-free") || lowFull.includes("gluten free");
-    const isLactoseFree = lowFull.includes("lactose-free") || lowFull.includes("lactose free");
-    const isPlantMilk = ["soy milk", "soya milk", "almond milk", "oat milk", "coconut milk", "rice milk"].some((x) =>
-      lowFull.includes(x)
-    );
+    const foldedFull = removeAccents(lowFull);
+    const isGlutenFree = lowFull.includes("gluten-free") || lowFull.includes("gluten free") || foldedFull.includes("khong gluten");
+    const isLactoseFree = lowFull.includes("lactose-free") || lowFull.includes("lactose free") || foldedFull.includes("khong lactose");
+    const isPlantMilk = [
+      "soy milk", "soya milk", "almond milk", "oat milk", "coconut milk", "rice milk",
+      "sua dau nanh", "sua hanh nhan", "sua hat hanh nhan", "sua yen mach", "nuoc cot dua", "sua dua", "sua gao",
+    ].some((x) => foldedFull.includes(x));
     const isPlantButter = [
       "peanut butter", "almond butter", "cocoa butter", "margarine", "cashew butter", "sunflower butter",
-    ].some((x) => lowFull.includes(x));
+      "bo dau phong", "bo lac", "bo hanh nhan", "bo ca cao", "bo cacao", "bo thuc vat",
+    ].some((x) => foldedFull.includes(x));
+
+    // Stage 1.5: Vietnamese packaging ingredient bridge -> canonical English FoodOn concepts
+    for (const { viPhrase, enTerm } of extractViBridgeEnTerms(stripped)) {
+      const exact = await this.lookupExactLex(normalizeEnKey(enTerm));
+      if (exact) {
+        await addMatch(exact.curie, viPhrase, "vi_bridge_foodon", 0.96);
+      }
+    }
 
     // Stage 2: Whole-part exact / ASCII lookup
     const unmatchedParts: string[] = [];
@@ -1160,18 +1355,36 @@ export class D1FoodOnEngine {
 
     const allAllergens = new Set<string>();
     const allChronics = new Set<string>();
+    const isNonSoyLecithin = NON_SOY_LECITHIN_RE.test(foldedFull);
     for (const rec of matchedRecords) {
       const recCurie = String(rec.curie || "");
-      for (const al of (rec.allergens as string[]) || []) {
+      const normRecEcodes = ((rec.ecodes as string[]) || []).map(normalizeEcodeBase).filter(Boolean);
+      const recAllergens = [...((rec.allergens as string[]) || [])];
+      // Unlabeled E322 lecithin is soy-derived by default unless a non-soy source is declared
+      if (
+        (normRecEcodes.includes("e322") || recCurie === "CHEBI:61995") &&
+        !isNonSoyLecithin &&
+        !recAllergens.includes("soy")
+      ) {
+        recAllergens.push("soy");
+        rec.allergens = recAllergens;
+      }
+      for (const al of recAllergens) {
         if (al === "gluten" && isGlutenFree) continue;
         if (al === "milk" && isLactoseFree && recCurie === "CHEBI:17716") continue;
         if (al === "milk" && isPlantMilk && (recCurie === "FOODON:02020891" || recCurie === "CHEBI:17716")) continue;
         allAllergens.add(al);
       }
+      const isNonSodiumMineral =
+        normRecEcodes.length > 0 && normRecEcodes.every((e) => NON_SODIUM_MINERAL_ECODES.has(e));
+      const effectiveChs: string[] = [];
       for (const ch of (rec.chronics as string[]) || []) {
         if (ch === "diabetes" && isLactoseFree && recCurie === "CHEBI:17716") continue;
+        if (ch === "hypertension" && isNonSodiumMineral) continue;
+        effectiveChs.push(ch);
         allChronics.add(ch);
       }
+      rec.chronics = effectiveChs;
     }
 
     matchedRecords.sort((a, b) => {
