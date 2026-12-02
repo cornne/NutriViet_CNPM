@@ -1543,6 +1543,86 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'NutriVietFloatingBottomBar clears systemGestureInsets.bottom and shields background scroll from bottom-edge swipes',
+    (WidgetTester tester) async {
+      int selected = 0;
+      final ScrollController scrollCtrl = ScrollController();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(434, 964),
+              padding: EdgeInsets.only(top: 41, bottom: 20),
+              systemGestureInsets: EdgeInsets.only(top: 41, bottom: 36),
+            ),
+            child: Scaffold(
+              body: Stack(
+                children: [
+                  ListView.builder(
+                    controller: scrollCtrl,
+                    itemCount: 40,
+                    itemBuilder: (_, i) => SizedBox(
+                      height: 60,
+                      child: Center(child: Text('Row $i')),
+                    ),
+                  ),
+                  NutriVietFloatingBottomBar(
+                    selectedIndex: selected,
+                    onChanged: (i) => selected = i,
+                    onScanTap: () {},
+                    items: const [
+                      NutriVietBottomTabItem(
+                        icon: PhosphorIconsRegular.house,
+                        selectedIcon: PhosphorIconsFill.house,
+                        label: 'Trang chủ',
+                      ),
+                      NutriVietBottomTabItem(
+                        icon: PhosphorIconsRegular.usersThree,
+                        selectedIcon: PhosphorIconsFill.usersThree,
+                        label: 'Cộng đồng',
+                      ),
+                      NutriVietBottomTabItem(
+                        icon: PhosphorIconsRegular.clockCounterClockwise,
+                        selectedIcon: PhosphorIconsFill.clockCounterClockwise,
+                        label: 'Lịch sử',
+                      ),
+                      NutriVietBottomTabItem(
+                        icon: PhosphorIconsRegular.slidersHorizontal,
+                        selectedIcon: PhosphorIconsFill.slidersHorizontal,
+                        label: 'Cài đặt',
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Floating dock must sit cleanly above the 36dp systemGestureInsets.bottom (+ 4dp = 40dp clearance)
+      final tabBarRect = tester.getRect(find.byType(AnimatedAlign));
+      expect(964.0 - tabBarRect.bottom, greaterThanOrEqualTo(40.0));
+
+      // Swiping up from inside the bottom gesture zone (y = 950 -> y = 750) must NOT scroll the background list
+      expect(scrollCtrl.offset, 0.0);
+      await tester.dragFrom(const Offset(217, 950), const Offset(0, -200));
+      await tester.pumpAndSettle();
+      expect(scrollCtrl.offset, 0.0);
+
+      // Tapping tabs above the gesture shield still works immediately
+      await tester.tap(find.text('Lịch sử'));
+      await tester.pumpAndSettle();
+      expect(selected, 2);
+
+      scrollCtrl.dispose();
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 void _noop() {}

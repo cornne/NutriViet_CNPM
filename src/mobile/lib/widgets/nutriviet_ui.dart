@@ -950,15 +950,37 @@ class _NutriVietFloatingBottomBarState extends State<NutriVietFloatingBottomBar>
       ),
     ];
 
+    final MediaQueryData mq = MediaQuery.of(context);
+    final double navBottom = mq.padding.bottom;
+    final double gestureBottom = mq.systemGestureInsets.bottom;
+    // Keep interactive dock controls strictly above Android's mandatory bottom
+    // gesture zone so tapping tabs never collides with the native dead-zone,
+    // and shield the exposed gap under the floating dock from background scroll.
+    final double bottomClearance = math.max(
+      navBottom + 10.0,
+      gestureBottom + 4.0,
+    );
+
     return Positioned(
       left: 0,
       right: 0,
       bottom: 0,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Center(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: bottomClearance,
+            child: const AbsorbPointer(
+              key: ValueKey('nutriviet_bottom_gesture_shield'),
+              child: SizedBox.expand(),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, bottomClearance),
+            child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 448),
               child: Row(
@@ -1191,7 +1213,8 @@ class _NutriVietFloatingBottomBarState extends State<NutriVietFloatingBottomBar>
               ),
             ),
           ),
-        ),
+          ),
+        ],
       ),
     );
   }

@@ -10,6 +10,7 @@ import {
   computeConceptRisk,
   computeEvaluationRisk,
   extractBareAdditiveCodes,
+  extractViBridgeEnTerms,
   formatCleanEnglishTitle,
   hasVietnameseDiacritics,
   isDirectAllergenMatch,
@@ -20,6 +21,7 @@ import {
   normalizeEnKey,
   repairOcrEcodes,
   repairOcrWordHomoglyphs,
+  sanitizeOntologyText,
   similarityRatio,
   splitRawIngredients,
 } from "../src/foodon";
@@ -736,5 +738,47 @@ Bột mì (48%), sữa bột nguyên kem (6%), chất nhũ hóa (INS 322(i) / E3
       risk_label_vi: "Nguy cơ cao",
       risk_label_en: "High risk",
     });
+  });
+
+  it("extractViBridgeEnTerms resolves Vietnamese allergens cleanly while guarding plant milks/butters and non-fish words", () => {
+    expect(extractViBridgeEnTerms("sữa bột nguyên kem (6%)").map((x) => x.enTerm)).toEqual(["milk powder"]);
+    expect(extractViBridgeEnTerms("Đậu phộng (40%)").map((x) => x.enTerm)).toEqual(["peanut"]);
+    expect(extractViBridgeEnTerms("Nước mắm cốt cá cơm, tôm khô").map((x) => x.enTerm)).toEqual([
+      "fish sauce",
+      "shrimp",
+      "anchovy",
+    ]);
+    // Plant milk / butter guards must NEVER emit dairy "cow milk" or "butter"
+    expect(extractViBridgeEnTerms("sữa đậu nành").map((x) => x.enTerm)).toEqual(["soy milk"]);
+    expect(extractViBridgeEnTerms("nước cốt dừa").map((x) => x.enTerm)).toEqual(["coconut milk"]);
+    expect(extractViBridgeEnTerms("bơ ca cao").map((x) => x.enTerm)).toEqual(["cocoa butter"]);
+    expect(extractViBridgeEnTerms("bơ đậu phộng").map((x) => x.enTerm)).toEqual(["peanut butter"]);
+    // Non-fish "cà phê" / "cà chua" / "cà tím" must NEVER trigger fish or eggs
+    expect(extractViBridgeEnTerms("cà phê rang xay, cà tím, cà chua").map((x) => x.enTerm)).toEqual([
+      "coffee",
+      "tomato",
+      "eggplant",
+    ]);
+    // Vietnamese direct vs derivative classification
+    expect(isDirectAllergenMatch("milk", "sữa bột nguyên kem (6%)", {})).toBe(true);
+    expect(isDirectAllergenMatch("milk", "đạm váng sữa", {})).toBe(false);
+    expect(isDirectAllergenMatch("peanuts", "Đậu phộng (40%)", {})).toBe(true);
+  });
+
+  it("sanitizeOntologyText strips ChEBI HTML tags and formats chemical subscripts without harming math symbols", () => {
+    expect(
+      sanitizeOntologyText("The <i>meso</i>-diastereomer of butane-1,2,3,4-tetrol.")
+    ).toBe("The meso-diastereomer of butane-1,2,3,4-tetrol.");
+    expect(
+      sanitizeOntologyText(
+        "A dipeptide obtained from <small>L</small>-aspartic acid and methyl <small>L</small>-phenylalaninate."
+      )
+    ).toBe("A dipeptide obtained from L-aspartic acid and methyl L-phenylalaninate.");
+    expect(
+      sanitizeOntologyText("Formula CO<small><sub>2</sub></small> and Ca<sup>2+</sup>, alcohol content < 1%, 1<->2.")
+    ).toBe("Formula CO₂ and Ca²⁺, alcohol content < 1%, 1<->2.");
+    expect(
+      sanitizeOntologyText("Note that 'sugar' means *SUCROSE* and *SUGAR*.")
+    ).toBe("Note that 'sugar' means SUCROSE and SUGAR.");
   });
 });
