@@ -21,6 +21,7 @@ import {
   normalizeEnKey,
   repairOcrEcodes,
   repairOcrWordHomoglyphs,
+  sanitizeOntologyText,
   similarityRatio,
   splitRawIngredients,
 } from "../src/foodon";
@@ -762,5 +763,22 @@ Bột mì (48%), sữa bột nguyên kem (6%), chất nhũ hóa (INS 322(i) / E3
     expect(isDirectAllergenMatch("milk", "sữa bột nguyên kem (6%)", {})).toBe(true);
     expect(isDirectAllergenMatch("milk", "đạm váng sữa", {})).toBe(false);
     expect(isDirectAllergenMatch("peanuts", "Đậu phộng (40%)", {})).toBe(true);
+  });
+
+  it("sanitizeOntologyText strips ChEBI HTML tags and formats chemical subscripts without harming math symbols", () => {
+    expect(
+      sanitizeOntologyText("The <i>meso</i>-diastereomer of butane-1,2,3,4-tetrol.")
+    ).toBe("The meso-diastereomer of butane-1,2,3,4-tetrol.");
+    expect(
+      sanitizeOntologyText(
+        "A dipeptide obtained from <small>L</small>-aspartic acid and methyl <small>L</small>-phenylalaninate."
+      )
+    ).toBe("A dipeptide obtained from L-aspartic acid and methyl L-phenylalaninate.");
+    expect(
+      sanitizeOntologyText("Formula CO<small><sub>2</sub></small> and Ca<sup>2+</sup>, alcohol content < 1%, 1<->2.")
+    ).toBe("Formula CO₂ and Ca²⁺, alcohol content < 1%, 1<->2.");
+    expect(
+      sanitizeOntologyText("Note that 'sugar' means *SUCROSE* and *SUGAR*.")
+    ).toBe("Note that 'sugar' means SUCROSE and SUGAR.");
   });
 });
